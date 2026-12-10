@@ -344,7 +344,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)

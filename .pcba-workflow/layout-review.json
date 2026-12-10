@@ -1,0 +1,82 @@
+{
+  "schema": "pcb-layout-review-v1",
+  "status": "BLOCKED",
+  "review_date": "2026-12-10",
+  "scope": "review-only; board placed, unrouted",
+  "board_revision": "main (uncommitted working tree)",
+  "board_sha256": "AAD39E10601F659F6D3F91A896EA2993523B1B4965B09EF10E1DB62F20C99E6C",
+  "project_sha256": "A5EFBD5068CF4C274006BD9005DA8E9BB2C467BA994C39325C2ADE1525B326A7",
+  "adapter": "KiCad 10.0: kicad-cli (DRC with schematic parity, netlist export, render) + pcbnew Python API (read-only)",
+  "variant_port": {"donor_board_sha256": "", "delta_manifest": "", "mating_geometry": "NOT_APPLICABLE", "same_scale_comparison": ""},
+  "connector_stack": {
+    "status": "BLOCKED",
+    "exact_mpn": "J2 (+24V input) and J1 (2x4) have no footprint or MPN; USB is the Pico's own micro-USB at the top edge (README lists a panel-mount USB-C X-49166 and FT230XS, not in the schematic)",
+    "manufacturer_drawing": "",
+    "footprint_geometry": "BLOCKED",
+    "pad_support": "NOT_APPLICABLE",
+    "sample_measured": false,
+    "mating_card_thickness_mm": null,
+    "insertion_depth_mm": null,
+    "retention": "NOT_APPLICABLE",
+    "dimension_basis": "TBD"
+  },
+  "mechanical_assembly": {
+    "status": "BLOCKED",
+    "same_scale_render": ".pcba-workflow/renders/top.png",
+    "orthographic_dimension_view": "",
+    "overall_height_mm": null,
+    "overall_height_basis": "TBD",
+    "proxies": ["XPLDCL LEDs have no 3D model", "23 schematic parts have no footprint", "no mounting holes", "no enclosure/front-panel data"]
+  },
+  "stackup": ["F.Cu", "B.Cu", "1.6 mm FR4 (default)"],
+  "placement": {"logical": "BLOCKED", "visual_mechanical": "BLOCKED"},
+  "fanout": {"dense_connector_power_ground": "NOT_APPLICABLE"},
+  "connectivity": {"raw_disconnects": 88, "signal_splits": 0, "power_disconnects": "unrouted; not evaluated", "schematic_parity_missing_footprints": 23},
+  "drc": {
+    "real_errors": 0,
+    "waivers": [
+      {"type": "items_not_allowed", "count": 2, "reason": "A1 library footprint's own B.Paste inside its RF Copper Keep Out; inherent to Module:RaspberryPi_Pico_W_SMD_HandSolder"}
+    ],
+    "warnings": {"lib_footprint_mismatch": 1, "silk_overlap": 15, "silk_over_copper": 9},
+    "rules_note": "Board minimum clearance and minimum track width are 0 mm; only the Default netclass exists (0.2 mm track / 0.2 mm clearance / 0.6-0.3 via)"
+  },
+  "layout_checks": {"failures": 0, "warnings": []},
+  "critical_nets": [
+    {"net": "boost SW nodes Net-(D1-A), Net-(D9-A), Net-(D13-A), Net-(D17-A)", "finding": "inductor-to-SW-pin distance 9.4 / 12.1 / 21.5 / 24.6 mm (L2-U2, L3-U6, L4-U3, L5-U4); Schottky D1/D9/D13/D17 and output caps C6/C8/C10/C12 have no footprint, so the hot loops cannot be placed"},
+    {"net": "+15V", "finding": "input caps C5/C7/C9/C11 are ~8 mm from the TPS61165 VIN pins; about 2.3 A total at full brightness needs a power netclass"},
+    {"net": "COMP / FB rows", "finding": "C18-C21 and R4-R6 sit in reference order, not next to their own driver: e.g. C18 (U6-COMP) is beside U2, R4 (BLUE-) beside U3 (GREEN); routes will cross"},
+    {"net": "GND vs AGND", "finding": "two ground nets; the only junction is through the Pico module (A1 pin 33 AGND vs its GND pins). All LED-driver and U1 return current would flow through the Pico"}
+  ],
+  "via_drill_histogram": {"NPTH 2.20": 2, "NPTH 1.85": 2, "PTH 1.00": 3, "vias": 0},
+  "manufacturing_findings": [
+    "Set board minimum clearance/track to the chosen fab's capability (both are 0 mm)",
+    "No fiducials or tooling holes (only needed for machine assembly)"
+  ],
+  "thermal": {
+    "status": "USER_REVIEW",
+    "finding": "8 XP-L RGBW LEDs at 323-357 mA per channel is roughly 30 W at full white on a 2-layer FR4 board; the XPLDCL thermal pad has no net or copper/via thermal path. Needs an MCPCB or a defined heatsink path"
+  },
+  "rf": {
+    "status": "USER_REVIEW",
+    "finding": "Pico W antenna points into the board centre, not at the edge; about 516 mm2 RF keepout must stay copper-free on both layers, including the F.Cu AGND zone"
+  },
+  "silkscreen": {"status": "USER_REVIEW", "findings": ["15 silk_overlap", "9 silk_over_copper", "references overlap in the U2-U6/C18-C21 column"]},
+  "renders": {"top": ".pcba-workflow/renders/top.png", "bottom": ".pcba-workflow/renders/bottom.png", "isometric": "", "layers": []},
+  "experiment_baseline": {"frozen_input_sha256": "AAD39E10601F659F6D3F91A896EA2993523B1B4965B09EF10E1DB62F20C99E6C", "best_safe_candidate_sha256": ""},
+  "upstream_circuit_findings_for_design_and_review_circuit": [
+    "U5 TPS54202 pin 1 GND is unconnected",
+    "U5 FB connects only to C3; divider R1 100k / R2 13.7k (5 V) does not reach FB",
+    "All four TPS61165 CTRL pins are unconnected and no Pico GPIO is connected; drivers stay off",
+    "GND and AGND are separate nets joined only through the Pico",
+    "Output caps on mixed grounds: C6/C8/C12 on GND, C10 on AGND"
+  ],
+  "unresolved": [
+    "23 parts without footprints: C1-C4, C6, C8, C10, C12, C14-C16, C22, D1, D9, D13, D17, J1, J2, L1, L6, R1, R2, U1",
+    "Circuit defects listed above must be fixed before placement freeze",
+    "Thermal concept for ~30 W of LEDs",
+    "Inductors L2-L5 (about 4 mm tall) shade D6",
+    "No mounting holes; enclosure/front panel undefined",
+    "A1 footprint differs from library copy (Update Footprint from Library)"
+  ],
+  "next": ["design-and-review-circuit", "qualify-pcba-sourcing (footprints/MPNs)", "then re-run pcb-layout-review placement"]
+}

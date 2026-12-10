@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "laemp")(type "KiCad")(uri "${KIPRJMOD}/laemp.pretty")(options "")(descr "Project footprints"))
+)

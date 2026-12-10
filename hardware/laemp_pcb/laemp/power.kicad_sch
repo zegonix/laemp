@@ -1386,7 +1386,7 @@
 					)
 				)
 			)
-			(property "Footprint" ""
+			(property "Footprint" "laemp:XPLDCL"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -2107,6 +2107,1398 @@
 			)
 			(embedded_fonts no)
 		)
+		(symbol "Transistor_FET:AO3401A"
+			(pin_names
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "Q"
+				(at 5.08 1.905 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Value" "AO3401A"
+				(at 5.08 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+				(at 5.08 -1.905 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+						(italic yes)
+					)
+					(justify left)
+				)
+			)
+			(property "Datasheet" "http://www.aosmd.com/pdfs/datasheet/AO3401A.pdf"
+				(at 5.08 -3.81 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Description" "-4.0A Id, -30V Vds, P-Channel MOSFET, SOT-23"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "P-Channel MOSFET"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "SOT?23*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "AO3401A_0_1"
+				(polyline
+					(pts
+						(xy 0.254 1.905) (xy 0.254 -1.905)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.254 0) (xy -2.54 0)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.762 2.286) (xy 0.762 1.27)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.762 1.778) (xy 3.302 1.778) (xy 3.302 -1.778) (xy 0.762 -1.778)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.762 0.508) (xy 0.762 -0.508)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.762 -1.27) (xy 0.762 -2.286)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(circle
+					(center 1.651 0)
+					(radius 2.794)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 2.286 0) (xy 1.27 0.381) (xy 1.27 -0.381) (xy 2.286 0)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(polyline
+					(pts
+						(xy 2.54 2.54) (xy 2.54 1.778)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(circle
+					(center 2.54 1.778)
+					(radius 0.254)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(circle
+					(center 2.54 -1.778)
+					(radius 0.254)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(polyline
+					(pts
+						(xy 2.54 -2.54) (xy 2.54 0) (xy 0.762 0)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 2.794 -0.508) (xy 2.921 -0.381) (xy 3.683 -0.381) (xy 3.81 -0.254)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 3.302 -0.381) (xy 2.921 0.254) (xy 3.683 0.254) (xy 3.302 -0.381)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "AO3401A_1_1"
+				(pin input line
+					(at -5.08 0 0)
+					(length 2.54)
+					(name "G"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 2.54 -5.08 90)
+					(length 2.54)
+					(name "S"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 2.54 5.08 270)
+					(length 2.54)
+					(name "D"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Transistor_FET:2N7002"
+			(pin_names
+				(offset 0)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "Q"
+				(at 5.08 1.905 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Value" "2N7002"
+				(at 5.08 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+				(at 5.08 -1.905 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+						(italic yes)
+					)
+					(justify left)
+				)
+			)
+			(property "Datasheet" "https://www.onsemi.com/pub/Collateral/NDS7002A-D.PDF"
+				(at 5.08 -3.81 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Description" "0.115A Id, 60V Vds, N-Channel MOSFET, SOT-23"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "N-Channel Switching MOSFET"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "SOT?23*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "2N7002_0_1"
+				(polyline
+					(pts
+						(xy 0.254 1.905) (xy 0.254 -1.905)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.254 0) (xy -2.54 0)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.762 2.286) (xy 0.762 1.27)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.762 0.508) (xy 0.762 -0.508)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.762 -1.27) (xy 0.762 -2.286)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.762 -1.778) (xy 3.302 -1.778) (xy 3.302 1.778) (xy 0.762 1.778)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 1.016 0) (xy 2.032 0.381) (xy 2.032 -0.381) (xy 1.016 0)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(circle
+					(center 1.651 0)
+					(radius 2.794)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 2.54 2.54) (xy 2.54 1.778)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(circle
+					(center 2.54 1.778)
+					(radius 0.254)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(circle
+					(center 2.54 -1.778)
+					(radius 0.254)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(polyline
+					(pts
+						(xy 2.54 -2.54) (xy 2.54 0) (xy 0.762 0)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 2.921 0.381) (xy 3.683 0.381)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 3.302 0.381) (xy 2.921 -0.254) (xy 3.683 -0.254) (xy 3.302 0.381)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "2N7002_1_1"
+				(pin input line
+					(at -5.08 0 0)
+					(length 2.54)
+					(name "G"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 2.54 -5.08 90)
+					(length 2.54)
+					(name "S"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 2.54 5.08 270)
+					(length 2.54)
+					(name "D"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+	)
+	(symbol
+		(lib_id "Transistor_FET:AO3401A")
+		(at 40.64 27.94 0)
+		(mirror x)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "6fdf4b8c-cad5-488d-90bb-42987997e18c")
+		(property "Reference" "Q1"
+			(at 45.72 26.67 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "AO3401A"
+			(at 45.72 29.21 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+			(at 40.64 27.94 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 40.64 27.94 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Red cell input switch (F-05): P-MOSFET -30V, SOT-23"
+			(at 40.64 27.94 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "dbe43d10-314b-47eb-a38a-e9cbefea2804")
+		)
+		(pin "2"
+			(uuid "0f2520a7-c6a6-4218-9189-731679823f11")
+		)
+		(pin "3"
+			(uuid "f51f1870-4f90-4a0e-a69f-969e1ec35d3f")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "Q1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 43.18 33.02) (xy 43.18 43.18)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b73c8a58-2c41-4722-9043-e3ff74adf0c0")
+	)
+	(wire
+		(pts
+			(xy 43.18 22.86) (xy 43.18 20.32)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "d1dbe834-31ff-4892-b029-c1e7fc943778")
+	)
+	(symbol
+		(lib_id "power:+15V")
+		(at 43.18 20.32 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "b3d682df-aefe-4a90-858f-a139c456003f")
+		(property "Reference" "#PWR055"
+			(at 43.18 24.13 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "+15V"
+			(at 43.18 16.51 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 43.18 20.32 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 43.18 20.32 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"+15V\""
+			(at 43.18 20.32 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "91a2fd66-9bb8-46b3-b90f-9946aedc0de5")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR055")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(junction
+		(at 43.18 20.32)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "5271f8e0-48bc-4f4d-9b1f-21151b52545b")
+	)
+	(wire
+		(pts
+			(xy 35.56 27.94) (xy 30.48 27.94)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "15bcedfb-5552-4304-8af5-281c5ece7269")
+	)
+	(junction
+		(at 30.48 27.94)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "78fd3623-230f-4b39-8a52-6eaa3c928bf2")
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 30.48 24.13 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "c7f3a575-eb09-4095-8823-b8e2a8fdc57c")
+		(property "Reference" "R18"
+			(at 27.94 22.86 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Value" "10k"
+			(at 27.94 25.4 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
+			(at 30.48 24.13 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 30.48 24.13 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Q1 gate-source pull-up"
+			(at 30.48 24.13 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "0dc7c940-d01c-411c-b609-4adb5ddac6b7")
+		)
+		(pin "2"
+			(uuid "6d8adbac-1cfc-469b-a291-0e33850d62ad")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R18")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 30.48 20.32) (xy 43.18 20.32)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b8e3089d-3414-44cb-afec-843a62668f99")
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 30.48 31.75 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "eca6c150-bf98-4c9f-b11d-4eacf8c74b48")
+		(property "Reference" "R19"
+			(at 27.94 30.48 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Value" "10k"
+			(at 27.94 33.02 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
+			(at 30.48 31.75 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 30.48 31.75 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Q1 gate drive, limits Vgs to -7.5 V"
+			(at 30.48 31.75 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "e31fe0be-75f5-4263-9624-3e3d0ff69965")
+		)
+		(pin "2"
+			(uuid "9ff25fc1-4950-4b48-a9f8-bfbec9e43910")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R19")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Transistor_FET:2N7002")
+		(at 27.94 40.64 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "cbea877a-9518-41a3-b85d-ddbb67ff4d24")
+		(property "Reference" "Q2"
+			(at 33.02 39.37 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "2N7002"
+			(at 33.02 41.91 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
+			(at 27.94 40.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 27.94 40.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Level shifter for Q1"
+			(at 27.94 40.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "00bf5626-1d21-4577-b560-cae5fdc1b9a4")
+		)
+		(pin "2"
+			(uuid "0e8ea0e6-8ca1-4a9c-ba64-3283da9e730a")
+		)
+		(pin "3"
+			(uuid "49cc4d47-f290-4066-9e02-39814f3cada1")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "Q2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 30.48 45.72) (xy 30.48 48.26)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "7c427342-ea90-493c-9b97-aa641833679e")
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 30.48 48.26 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "42a5a9b3-0eb9-4966-b66e-6288869adf59")
+		(property "Reference" "#PWR056"
+			(at 30.48 54.61 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 30.48 52.07 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 30.48 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 30.48 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 30.48 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "ad4b0724-3b0d-4093-8718-5dbe0a1c2b11")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR056")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 22.86 40.64) (xy 20.32 40.64)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "88f05642-da81-4294-9f2b-fbe97b1b212c")
+	)
+	(junction
+		(at 20.32 40.64)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "35a42013-f01d-45b3-b286-65b07292e0e3")
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 20.32 44.45 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "94f99957-5177-49fd-93b4-39a5ca388abd")
+		(property "Reference" "R20"
+			(at 17.78 43.18 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Value" "100k"
+			(at 17.78 45.72 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
+			(at 20.32 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 20.32 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "RED_EN pull-down: red cell off by default"
+			(at 20.32 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "10c71f4c-098b-4a20-8554-b4d0898be9d5")
+		)
+		(pin "2"
+			(uuid "d845bd99-ca95-46e0-b9d7-a000391e1964")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R20")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 20.32 48.26 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "71deb400-08b7-4e25-8109-3ecd2ba76d48")
+		(property "Reference" "#PWR057"
+			(at 20.32 54.61 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 20.32 52.07 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 20.32 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 20.32 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 20.32 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "2b035279-7853-4445-af2f-f2704d67c91d")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR057")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 20.32 40.64) (xy 20.32 33.02)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "332baf3b-3031-4c58-8628-42c39e9b8c50")
+	)
+	(global_label "RED_EN"
+		(shape input)
+		(at 20.32 33.02 90)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "953f2859-fb9a-4710-a2e1-4357ba7a9d3e")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 20.32 33.02 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
 	)
 	(text "WHITE"
 		(exclude_from_sim no)
@@ -2130,7 +3522,7 @@
 	)
 	(text "RED"
 		(exclude_from_sim no)
-		(at 40.386 32.004 0)
+		(at 50.8 16.51 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -4788,6 +6180,102 @@
 		)
 		(uuid "eac3da96-4831-4cc6-a374-f99766313012")
 	)
+	(global_label "CTRL_RED"
+		(shape input)
+		(at 60.96 48.26 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "73f1fc56-d7d0-4ac9-b1a0-83b80766c995")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 40.96 48.26 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
+	(global_label "CTRL_BLUE"
+		(shape input)
+		(at 59.69 114.3 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "d1f82b59-c88b-48f1-8956-49ff808d6cb1")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 39.69 114.3 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
+	(global_label "CTRL_GREEN"
+		(shape input)
+		(at 156.21 46.99 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "e0153d18-7ac5-41ff-a74a-b133b132420c")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 136.21 46.99 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
+	(global_label "CTRL_WHITE"
+		(shape input)
+		(at 154.94 116.84 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "ffe99645-41b9-4659-a599-2087e43b04cd")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 134.94 116.84 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
 	(symbol
 		(lib_id "Device:R")
 		(at 96.52 140.97 0)
@@ -4864,6 +6352,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "R4")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "R4")
 					(unit 1)
 				)
@@ -4949,6 +6443,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R10")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "R10")
 					(unit 1)
@@ -4979,7 +6479,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 45.72 68.5799 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5034,6 +6534,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR02")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR02")
 					(unit 1)
@@ -5073,7 +6579,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 156.21 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -5138,6 +6644,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "D10")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "D10")
 					(unit 1)
@@ -5167,7 +6679,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 191.77 152.4 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5221,6 +6733,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR028")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR028")
 					(unit 1)
@@ -5260,7 +6778,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 213.36 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -5320,6 +6838,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "D12")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "D12")
 					(unit 1)
 				)
@@ -5409,6 +6933,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR012")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR012")
 					(unit 1)
@@ -5448,7 +6978,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 96.52 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -5513,6 +7043,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "D8")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "D8")
 					(unit 1)
@@ -5542,7 +7078,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 96.52 151.13 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5596,6 +7132,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR018")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR018")
 					(unit 1)
@@ -5635,7 +7177,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Diode_SMD:D_SOD-123F"
 			(at 91.44 111.76 0)
 			(hide yes)
 			(show_name no)
@@ -5682,6 +7224,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "D9")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "D9")
 					(unit 1)
@@ -5721,7 +7269,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 127 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -5781,6 +7329,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "D7")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "D7")
 					(unit 1)
 				)
@@ -5865,6 +7419,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR029")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR029")
 					(unit 1)
 				)
@@ -5956,6 +7516,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "L4")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "L4")
 					(unit 1)
@@ -6038,6 +7604,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C17")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C17")
 					(unit 1)
@@ -6068,7 +7640,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 298.45 109.22 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6115,6 +7687,12 @@
 			(uuid "e79401bf-7b58-4aa1-8103-c4b461a39dfd")
 		)
 		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR030")
+					(unit 1)
+				)
+			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR030")
@@ -6203,6 +7781,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C7")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C7")
 					(unit 1)
@@ -6284,6 +7868,12 @@
 			(uuid "c9dd09f4-f98b-4f21-9835-94ac7b5318a0")
 		)
 		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C18")
+					(unit 1)
+				)
+			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C18")
@@ -6371,6 +7961,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "L3")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "L3")
 					(unit 1)
@@ -6401,7 +7997,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 138.43 71.12 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6455,6 +8051,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR021")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR021")
 					(unit 1)
@@ -6485,7 +8087,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 241.3 107.95 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6533,6 +8135,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR033")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR033")
 					(unit 1)
@@ -6563,7 +8171,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 41.91 138.43 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6612,6 +8220,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR016")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR016")
 					(unit 1)
 				)
@@ -6704,6 +8318,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C9")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C9")
 					(unit 1)
@@ -6786,6 +8406,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C19")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C19")
 					(unit 1)
@@ -6816,7 +8442,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 391.16 107.95 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6863,6 +8489,12 @@
 			(uuid "60cebc72-6dbb-45c6-abcb-87a733ccdf67")
 		)
 		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR034")
+					(unit 1)
+				)
+			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR034")
@@ -6946,6 +8578,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C13")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C13")
 					(unit 1)
@@ -7022,6 +8660,12 @@
 			(uuid "5da4cc32-d49a-4d85-b49c-c3cefcb49ab1")
 		)
 		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR031")
+					(unit 1)
+				)
+			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR031")
@@ -7106,6 +8750,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "R6")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "R6")
 					(unit 1)
 				)
@@ -7199,6 +8849,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R5")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "R5")
 					(unit 1)
@@ -7229,7 +8885,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 163.83 71.12 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7283,6 +8939,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR022")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR022")
 					(unit 1)
@@ -7313,7 +8975,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 67.31 138.43 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7362,6 +9024,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR017")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR017")
 					(unit 1)
 				)
@@ -7468,6 +9136,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "U4")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "U4")
 					(unit 1)
@@ -7549,6 +9223,12 @@
 			(uuid "cb584d0b-40d6-42c7-a88e-861bcb4dde4a")
 		)
 		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C21")
+					(unit 1)
+				)
+			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C21")
@@ -7632,6 +9312,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C20")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C20")
 					(unit 1)
@@ -7714,6 +9400,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R9")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "R9")
 					(unit 1)
@@ -7753,7 +9445,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Diode_SMD:D_SOD-123F"
 			(at 187.96 44.45 0)
 			(hide yes)
 			(show_name no)
@@ -7800,6 +9492,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "D13")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "D13")
 					(unit 1)
@@ -7841,7 +9539,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:C_1210_3225Metric"
 			(at 196.5452 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -7888,6 +9586,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C10")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C10")
 					(unit 1)
@@ -7918,7 +9622,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 71.12 68.5799 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7968,6 +9672,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR011")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR011")
 					(unit 1)
 				)
@@ -8055,6 +9765,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R7")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "R7")
 					(unit 1)
@@ -8096,7 +9812,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:C_1210_3225Metric"
 			(at 100.0252 123.19 0)
 			(hide yes)
 			(show_name no)
@@ -8138,6 +9854,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "C8")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "C8")
 					(unit 1)
 				)
@@ -8229,6 +9951,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "L2")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "L2")
 					(unit 1)
@@ -8270,7 +9998,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:C_1210_3225Metric"
 			(at 101.2952 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -8317,6 +10045,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C6")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C6")
 					(unit 1)
@@ -8356,7 +10090,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Diode_SMD:D_SOD-123F"
 			(at 186.69 114.3 0)
 			(hide yes)
 			(show_name no)
@@ -8403,6 +10137,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "D17")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "D17")
 					(unit 1)
@@ -8433,7 +10173,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 162.56 140.97 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8482,6 +10222,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR027")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR027")
 					(unit 1)
 				)
@@ -8574,6 +10320,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C11")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C11")
 					(unit 1)
@@ -8604,7 +10356,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 198.12 59.6899 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8654,6 +10406,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR024")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR024")
 					(unit 1)
 				)
@@ -8738,6 +10496,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR025")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR025")
 					(unit 1)
 				)
@@ -8831,6 +10595,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R3")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "R3")
 					(unit 1)
@@ -8910,6 +10680,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR020")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR020")
 					(unit 1)
 				)
@@ -9001,6 +10777,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "L5")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "L5")
 					(unit 1)
@@ -9083,6 +10865,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "R8")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "R8")
 					(unit 1)
@@ -9122,7 +10910,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Package_SON:WSON-12-1EP_3x3mm_P0.5mm_EP1.5x2.5mm"
 			(at 287.02 64.77 0)
 			(hide yes)
 			(show_name no)
@@ -9195,6 +10983,12 @@
 			(uuid "b308208c-485c-4213-b146-d2175e7a56a1")
 		)
 		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "U1")
+					(unit 1)
+				)
+			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "U1")
@@ -9297,6 +11091,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "U6")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "U6")
 					(unit 1)
@@ -9384,6 +11184,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C5")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C5")
 					(unit 1)
@@ -9425,7 +11231,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:C_1206_3216Metric"
 			(at 242.2652 77.47 0)
 			(hide yes)
 			(show_name no)
@@ -9466,6 +11272,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C15")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C15")
 					(unit 1)
@@ -9495,7 +11307,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 193.04 83.82 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9549,6 +11361,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR023")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR023")
 					(unit 1)
@@ -9588,7 +11406,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Diode_SMD:D_SOD-123F"
 			(at 92.71 45.72 0)
 			(hide yes)
 			(show_name no)
@@ -9635,92 +11453,14 @@
 				)
 			)
 			(project "laemp"
-				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "D1")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:VSS")
-		(at 43.18 43.18 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "c86e542a-dac1-46b7-9408-94902d423e8f")
-		(property "Reference" "#PWR014"
-			(at 43.18 46.99 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+15V"
-			(at 43.18 38.1 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 43.18 43.18 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 43.18 43.18 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \"VSS\""
-			(at 43.18 43.18 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "92c8b0f1-246b-4ca4-9f99-6a0f9d4c7466")
-		)
-		(instances
-			(project "power"
-				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
-					(reference "#PWR014")
 					(unit 1)
 				)
 			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
-					(reference "#PWR014")
+					(reference "D1")
 					(unit 1)
 				)
 			)
@@ -9760,7 +11500,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:C_1210_3225Metric"
 			(at 366.7252 83.82 0)
 			(hide yes)
 			(show_name no)
@@ -9800,6 +11540,12 @@
 			(uuid "5c1f4e14-9e4c-4586-b575-b6bbe8c3b590")
 		)
 		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C14")
+					(unit 1)
+				)
+			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C14")
@@ -9884,6 +11630,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR019")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR019")
 					(unit 1)
@@ -9925,7 +11677,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:C_1210_3225Metric"
 			(at 380.6952 83.82 0)
 			(hide yes)
 			(show_name no)
@@ -9965,6 +11717,12 @@
 			(uuid "ab54cbe7-b59b-4f94-ad08-86cde49bfc4b")
 		)
 		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C16")
+					(unit 1)
+				)
+			)
 			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C16")
@@ -10050,6 +11808,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR015")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR015")
 					(unit 1)
@@ -10089,7 +11853,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 66.04 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -10154,6 +11918,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "D5")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "D5")
 					(unit 1)
@@ -10184,7 +11954,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 137.16 140.97 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -10238,6 +12008,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR026")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR026")
 					(unit 1)
@@ -10279,7 +12055,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:CP_Elec_8x10.5"
 			(at 392.1252 83.82 0)
 			(hide yes)
 			(show_name no)
@@ -10320,6 +12096,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "C22")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "C22")
 					(unit 1)
@@ -10359,7 +12141,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 242.57 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -10419,6 +12201,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "D14")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "D14")
 					(unit 1)
 				)
@@ -10525,6 +12313,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "U3")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "U3")
 					(unit 1)
@@ -10564,7 +12358,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 185.42 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -10624,6 +12418,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "D11")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "D11")
 					(unit 1)
 				)
@@ -10707,6 +12507,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR032")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "#PWR032")
 					(unit 1)
@@ -10746,7 +12552,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "laemp:XPLDCL"
 			(at 271.78 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -10811,6 +12617,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "D6")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "D6")
 					(unit 1)
@@ -10850,7 +12662,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Inductor_SMD:L_Vishay_IHLP-4040"
 			(at 328.93 66.04 0)
 			(hide yes)
 			(show_name no)
@@ -10891,6 +12703,12 @@
 		)
 		(instances
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "L6")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "L6")
 					(unit 1)
@@ -10920,7 +12738,7 @@
 				)
 			)
 		)
-		(property "Value" "AGND"
+		(property "Value" "GND"
 			(at 97.79 85.09 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -10969,6 +12787,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "#PWR013")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR013")
 					(unit 1)
 				)
@@ -11075,6 +12899,12 @@
 				)
 			)
 			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "U2")
+					(unit 1)
+				)
+			)
+			(project "laemp"
 				(path "/bf500757-f0d1-496a-a119-2f4d239a05ad"
 					(reference "U2")
 					(unit 1)
@@ -11116,7 +12946,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Capacitor_SMD:C_1210_3225Metric"
 			(at 195.2752 125.73 0)
 			(hide yes)
 			(show_name no)
@@ -11158,6 +12988,12 @@
 		(instances
 			(project "power"
 				(path "/8ad99e91-8da6-4ed2-9d26-67f09e6d3bb5"
+					(reference "C12")
+					(unit 1)
+				)
+			)
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "C12")
 					(unit 1)
 				)
