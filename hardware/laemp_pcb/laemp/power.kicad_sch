@@ -1584,6 +1584,24 @@
 						)
 					)
 				)
+				(pin passive line
+					(at 0 -3.81 90)
+					(length 2.54)
+					(name "TP"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "9"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
 			)
 			(embedded_fonts no)
 		)
@@ -3285,6 +3303,630 @@
 			(project "laemp"
 				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
 					(reference "#PWR056")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 156.21 214.63 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "2fa3510c-751e-477c-8be6-638cea361187")
+		(property "Reference" "#PWR058"
+			(at 156.21 220.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 156.21 218.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 156.21 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 156.21 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 156.21 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "2a70f805-c521-4d90-a69d-af88475114b9")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR058")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 213.36 214.63 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "a841e5af-a6ee-4372-bf6d-b81f023e9d01")
+		(property "Reference" "#PWR059"
+			(at 213.36 220.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 213.36 218.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 213.36 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 213.36 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 213.36 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "d760094a-51a3-48fa-abc0-feaa72a59458")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR059")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 96.52 214.63 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "87306621-c15b-49a5-aac0-6b6e6deb9919")
+		(property "Reference" "#PWR060"
+			(at 96.52 220.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 96.52 218.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 96.52 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 96.52 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 96.52 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "2b3f5a7f-8555-47fb-a9b2-cbfbb2a09fc5")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR060")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 127 214.63 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "33b56331-19b5-4b15-972a-71934f220f4f")
+		(property "Reference" "#PWR061"
+			(at 127 220.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 127 218.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 127 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 127 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 127 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "5f75e9bd-86e0-4c23-8850-f356cea5f7c8")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR061")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 66.04 214.63 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "7cd6e802-fb6f-4bf6-a61d-c27fe14c4994")
+		(property "Reference" "#PWR062"
+			(at 66.04 220.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 66.04 218.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 66.04 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 66.04 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 66.04 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "93dd5b6e-d040-42b5-8d96-d0e040d1adc8")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR062")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 242.57 214.63 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "9aa36a6e-d983-43b6-8cfa-412032e53710")
+		(property "Reference" "#PWR063"
+			(at 242.57 220.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 242.57 218.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 242.57 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 242.57 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 242.57 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "bff190df-3d81-4a96-9845-3f4b7268b783")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR063")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 185.42 214.63 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "0a1bfe22-3102-4286-a6e3-061b45c635a8")
+		(property "Reference" "#PWR064"
+			(at 185.42 220.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 185.42 218.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 185.42 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 185.42 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 185.42 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "ae629e69-ae96-4531-b91b-162b0bd3ca03")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR064")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 271.78 214.63 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced no)
+		(uuid "1bcb4a6d-5506-4e96-ac66-c3775f00cd8f")
+		(property "Reference" "#PWR065"
+			(at 271.78 220.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 271.78 218.44 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 271.78 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 271.78 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\""
+			(at 271.78 214.63 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "eb92d54c-2050-4af2-b504-fa4fb804ab2f")
+		)
+		(instances
+			(project "laemp"
+				(path "/990afbf2-17b3-4e1d-b2b2-21e40305ab5f/790f0e7a-02c3-49c9-99be-2a0ada642ab1"
+					(reference "#PWR065")
 					(unit 1)
 				)
 			)
@@ -6624,6 +7266,9 @@
 		(pin "8"
 			(uuid "faa8dd79-9b39-4f49-9f24-b76c43a7728d")
 		)
+		(pin "9"
+			(uuid "66bb85a3-69d9-4a0a-967a-ff5aa864e0e4")
+		)
 		(pin "4"
 			(uuid "574db9ac-fc7c-4977-b91a-3fd15e777c38")
 		)
@@ -6822,6 +7467,9 @@
 		)
 		(pin "8"
 			(uuid "d4f28699-5c77-4be1-bb05-f0c85270ef32")
+		)
+		(pin "9"
+			(uuid "75809e10-3769-47e1-aa64-0b3c97147332")
 		)
 		(pin "4"
 			(uuid "994bf822-b36b-4d77-a5d9-14f4b0ba2263")
@@ -7022,6 +7670,9 @@
 		)
 		(pin "8"
 			(uuid "1a77050f-435c-4489-a4b2-1034291c080c")
+		)
+		(pin "9"
+			(uuid "27695fc3-5c0b-408d-bcf8-79b83c5ca8b1")
 		)
 		(pin "4"
 			(uuid "e1661910-929b-45b7-a10b-dc8175d8a23e")
@@ -7313,6 +7964,9 @@
 		)
 		(pin "8"
 			(uuid "3ff633e8-e499-41ce-b754-a7a91b11f1d3")
+		)
+		(pin "9"
+			(uuid "a39e7361-dffe-40f9-a77b-e60afb90c79c")
 		)
 		(pin "4"
 			(uuid "24579500-e0f7-4169-825c-f5c37e300704")
@@ -11898,6 +12552,9 @@
 		(pin "8"
 			(uuid "b35c8df9-406e-4867-9e3f-c8f011147db3")
 		)
+		(pin "9"
+			(uuid "48f11fd5-dea5-452f-a20c-dbb1f4296a39")
+		)
 		(pin "4"
 			(uuid "d2f8c9bd-310d-4767-a77c-a419e28d8881")
 		)
@@ -12186,6 +12843,9 @@
 		(pin "8"
 			(uuid "00ab1519-2abb-4ad4-839f-dc67f92c9021")
 		)
+		(pin "9"
+			(uuid "3d096a5d-0c25-4b86-a39b-b3b4f466c738")
+		)
 		(pin "4"
 			(uuid "0b04419b-eabf-4409-b116-54dfa226df8a")
 		)
@@ -12403,6 +13063,9 @@
 		(pin "8"
 			(uuid "48a22db4-9cf2-4a8e-b125-9a8b1c7c58cb")
 		)
+		(pin "9"
+			(uuid "9a235191-1b98-4c45-a38d-df674a63b073")
+		)
 		(pin "4"
 			(uuid "2ca7ea1c-ddc9-4532-aeba-51feb70c7eca")
 		)
@@ -12596,6 +13259,9 @@
 		)
 		(pin "8"
 			(uuid "05b3d2be-5c89-48a9-96bb-c0bb05a9069e")
+		)
+		(pin "9"
+			(uuid "4a60a770-a91e-4d08-84c3-400db3627841")
 		)
 		(pin "4"
 			(uuid "4352ab00-a64f-48be-8cf4-85e35ced593c")
