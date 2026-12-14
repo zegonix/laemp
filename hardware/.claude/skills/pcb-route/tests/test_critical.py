@@ -85,7 +85,32 @@ class CriticalTests(unittest.TestCase):
         log = critical.route_loops(ctx, c)
         self.assertIn("SW", [n for n, _ in log.failed])
         self.assertTrue(any("needs via" in r for n, r in log.failed if n == "SW"))
-        self.assertEqual(_fx.tracks_of(ctx, "SW"), [])
+        d1 = next(f for f in ctx.fps if f.GetReference() == "D1").FindPadByNumber("2")
+        # nothing reaches the flipped D1 (the switching node may still join U1.1 and the inductor on the front)
+        self.assertFalse(any(d1.HitTest(p, 0) for t in _fx.tracks_of(ctx, "SW") for p in (t.GetStart(), t.GetEnd())))
+        self.assertFalse(any(t.GetLayer() == pcbnew.B_Cu for t in _fx.tracks_of(ctx, "SW")))
+
+    def test_switching_node_reaches_the_inductor(self):                 # final review I11
+        ctx = rc_common.Ctx(str(self.board))
+        self.compact_loop(ctx)
+        log = critical.route_loops(ctx, _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()]))
+        self.assertEqual(log.failed, [])
+        sw = [p for p in ctx.pads if p.GetNetname() == "SW"]
+        self.assertIn(("L1", "2"), {(p.GetParentFootprint().GetReference(), p.GetNumber()) for p in sw})
+        uf = netroute.components(ctx, "SW", sw)
+        self.assertEqual(len({uf.find(i) for i in range(len(sw))}), 1)    # U1.1, D1.2 and L1.2 joined
+        self.assertTrue(all(t.IsLocked() and t.GetWidth() >= pcbnew.FromMM(0.5) for t in _fx.tracks_of(ctx, "SW")))
+
+    def test_ground_return_leg_uses_the_loop_width(self):              # final review minor
+        ctx = rc_common.Ctx(str(self.board))
+        self.compact_loop(ctx)
+        c = _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()],
+                     nets=[_fx.NetRule("SW", 3.0, 0.6, None, False, _fx.SRC)])
+        log = critical.route_loops(ctx, c)
+        gnd = _fx.tracks_of(ctx, "GND")
+        self.assertTrue(gnd, log.failed)
+        self.assertTrue(all(abs(pcbnew.ToMM(t.GetWidth()) - 0.6) < 1e-6 for t in gnd),
+                        [pcbnew.ToMM(t.GetWidth()) for t in gnd])            # class width would be 0.5
 
     def test_unroutable_leg_is_logged_not_raised(self):
         # wall of foreign copper round U1.1 (SW) on the front layer

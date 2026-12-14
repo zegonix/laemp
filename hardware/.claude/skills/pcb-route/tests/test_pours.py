@@ -1,4 +1,5 @@
 import _paths  # noqa: F401
+import json
 import sys
 import tempfile
 import unittest
@@ -81,7 +82,12 @@ class PourTests(unittest.TestCase):
         self.assertEqual(sum(1 for n in pours.notes if "In1.Cu" in n or "In2.Cu" in n), 2)
 
     def test_zone_properties(self):
-        b = pcbnew.LoadBoard(str(self.fixture("props", 2)))
+        path = self.fixture("props", 2)
+        pro = path.with_suffix(".kicad_pro")
+        d = json.loads(pro.read_text(encoding="utf-8"))
+        d["board"]["design_settings"]["rules"]["min_track_width"] = 0.15
+        pro.write_text(json.dumps(d), encoding="utf-8")
+        b = pcbnew.LoadBoard(str(path))
         pours.make_pours(b, _fx.cons(blocks=[_fx.boost_block()], pours=[gnd_rule(["F.Cu"], ["B1"])]))
         z = list(b.Zones())[0]
         self.assertEqual(z.GetNetname(), "GND")
@@ -89,7 +95,15 @@ class PourTests(unittest.TestCase):
         self.assertEqual(z.GetFillMode(), pcbnew.ZONE_FILL_MODE_POLYGONS)
         self.assertEqual(z.GetPadConnection(), pcbnew.ZONE_CONNECTION_THERMAL)
         self.assertAlmostEqual(pcbnew.ToMM(z.GetLocalClearance()), 0.2)
-        self.assertAlmostEqual(pcbnew.ToMM(z.GetMinThickness()), 0.5)         # Power class track width
+        # final review I10: the board's minimum track width, not the class width (0.5 for GND's Power class here)
+        self.assertAlmostEqual(pcbnew.ToMM(z.GetMinThickness()), 0.15)
+
+    def test_zone_min_thickness_falls_back_below_class_width(self):
+        b = pcbnew.LoadBoard(str(self.fixture("props2", 2)))
+        pours.make_pours(b, _fx.cons(blocks=[_fx.boost_block()], pours=[gnd_rule(["F.Cu"], ["B1"])]))
+        z = list(b.Zones())[0]
+        self.assertLess(pcbnew.ToMM(z.GetMinThickness()), 0.5)
+        self.assertAlmostEqual(pcbnew.ToMM(z.GetMinThickness()), pours.min_track_width(b, b.GetFileName()))
 
     def test_thermal_vias_inside_pad(self):
         d = self.tmp / "heat"

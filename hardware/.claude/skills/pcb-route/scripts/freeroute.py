@@ -1,11 +1,13 @@
 ﻿"""Stage 5: Freerouting for the nets the earlier stages left open, and the clean-up of what it adds.
 
-patch_dsn   marks inner plane layers `(type power)` and drops their wire_keepouts (see references/freerouting.md).
+patch_dsn   marks the plane layers (the `no_tracks` layers) `(type power)`, drops their wire_keepouts and restricts nets
+            to their allowed layers with per-class `use_layer` (see references/freerouting.md).
 run         DSN export, Freerouting, SES import on a loaded BOARD. Locked copper of the earlier stages is exported as
             `(type fix)` wiring, so Freerouting leaves it alone.
 post_clean  removes what Freerouting must not leave: tracks on plane layers, tracks and vias it added on pour nets,
             and the dangling pieces the SES import leaves behind.
 """
+import os
 import re
 import subprocess
 import sys
@@ -48,11 +50,83 @@ def _close_of(t, i):
     raise ValueError("unbalanced parentheses in DSN")
 
 
-def patch_dsn(src, dst, plane_layers):
+_TOKEN = re.compile(r'"[^"]*"|[^\s()"]+')
+
+
+def _unquote(tok):
+    return tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] == '"' else tok
+
+
+def _header_end(s, i):
+    """Index of the first '(' at or after i outside double quotes (len(s) if none)."""
+    while i < len(s):
+        if s[i] == '"':
+            i = _skip_string(s, i)
+            continue
+        if s[i] == "(":
+            return i
+        i += 1
+    return len(s)
+
+
+def _split_class(body, net_layers):
+    """One `(class NAME nets... (circuit ...) (rule ...))` block split by the nets' allowed layers: nets without a
+    restriction stay in NAME, every distinct restricted layer set gets its own copy NAME_L<k> with
+    `(use_layer ...)` in its circuit. Net tokens are copied verbatim (quoting kept)."""
+    start = len("(class")
+    hdr_end = _header_end(body, start)
+    header = body[start:hdr_end]
+    toks = _TOKEN.findall(header)
+    if not toks:
+        return body
+    name, nets = toks[0], toks[1:]
+    ws = header[len(header.rstrip()):] or " "             # the original break before the first sub-expression
+    rest = ws + body[hdr_end:-1]                           # sub-expressions and closing whitespace
+    groups = {}
+    for tok in nets:
+        layers = net_layers.get(_unquote(tok))
+        groups.setdefault(tuple(layers) if layers else None, []).append(tok)
+    if list(groups) == [None]:
+        return body
+    out = []
+    if None in groups:
+        out.append("(class %s %s%s)" % (name, " ".join(groups[None]), rest))
+    for k, layers in enumerate(sorted(l for l in groups if l is not None), 1):
+        cname = '"%s_L%d"' % (_unquote(name), k) if name.startswith('"') else "%s_L%d" % (name, k)
+        use = "(use_layer %s)" % " ".join(layers)
+        m = re.search(r"\(circuit\b", rest)
+        r = rest[:m.end()] + " " + use + rest[m.end():] if m else " (circuit %s)%s" % (use, rest)
+        out.append("(class %s %s%s)" % (cname, " ".join(groups[layers]), r))
+    return "\n    ".join(out)
+
+
+def restrict_classes(text, net_layers):
+    """DSN text with the nets of `net_layers` ({net: [layer names]}) moved into classes that may only use those layers
+    (Specctra `(circuit (use_layer ...))`, which Freerouting reads per class)."""
+    if not net_layers:
+        return text
+    a = text.find("(network")
+    if a < 0:
+        return text
+    b = _close_of(text, a)
+    seg, out, i = text[a:b + 1], [], 0
+    for m in re.finditer(r"\(class\s", seg):
+        if m.start() < i:
+            continue
+        end = _close_of(seg, m.start())
+        out += [seg[i:m.start()], _split_class(seg[m.start():end + 1], net_layers)]
+        i = end + 1
+    out.append(seg[i:])
+    return text[:a] + "".join(out) + text[b + 1:]
+
+
+def patch_dsn(src, dst, plane_layers, net_layers=None):
     """Write dst = src with every layer of `plane_layers` typed `power` and every wire_keepout on those layers removed.
     Other keepouts stay: a rule area that also forbids vias or fills is a real obstacle, only the 'no tracks' area
-    (exported as wire_keepout) would make Freerouting refuse vias through a plane layer as well."""
+    (exported as wire_keepout) would make Freerouting refuse vias through a plane layer as well.
+    net_layers {net: [layer names]}: per-net layer restrictions (layer rules), written as restricted classes."""
     text = Path(src).read_text(encoding="utf-8")
+    text = restrict_classes(text, net_layers)
     planes = set(plane_layers)
     for name in planes:
         q = re.escape(name)
@@ -85,9 +159,22 @@ def unrouted_count(board):
     return int(board.GetConnectivity().GetUnconnectedCount(True))
 
 
-def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S):
+def kill_tree(pid):
+    """Kill a process and every child it started (the Freerouting launcher starts a Java VM)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(os.getpgid(pid), 9)
+        except OSError:
+            pass
+
+
+def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S, net_layers=None):
     """Export `board` (a loaded BOARD) as DSN, route with Freerouting and import the SES into the same BOARD.
-    Raises pcbkit.config.ToolMissing when Freerouting is not installed and RuntimeError when it fails or times out.
+    net_layers: per-net allowed layer names for the DSN classes (see patch_dsn).
+    Raises pcbkit.config.ToolMissing when Freerouting is not installed and RuntimeError when it fails or times out
+    (the whole process tree is killed then).
     Returns {"unrouted": ratsnest links left (zones as filled), "log": Freerouting output without KiCad noise}."""
     exe = config.freerouting_exe()
     work = Path(work)
@@ -96,13 +183,20 @@ def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S):
     ses.unlink(missing_ok=True)
     if not pn.ExportSpecctraDSN(board, str(raw)):
         raise RuntimeError("DSN export failed")
-    patch_dsn(raw, dsn, plane_layers)
+    patch_dsn(raw, dsn, plane_layers, net_layers)
     cmd = [str(exe), "-de", str(dsn), "-do", str(ses), "-mp", str(int(passes)), "-mt", "1"]
+    kw = {} if os.name == "nt" else {"start_new_session": True}
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as e:
-        raise RuntimeError("Freerouting timed out after %s s" % timeout) from e
-    log = _filtered(proc.stdout, proc.stderr)
+        kill_tree(proc.pid)
+        try:
+            proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        raise RuntimeError("Freerouting timed out after %s s (process tree killed)" % timeout) from e
+    log = _filtered(out, err)
     if not ses.is_file():
         raise RuntimeError("Freerouting wrote no session file (exit %s): %s" % (proc.returncode, log[-800:]))
     if not pn.ImportSpecctraSES(board, str(ses)):

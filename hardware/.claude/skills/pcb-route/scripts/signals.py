@@ -180,12 +180,12 @@ def keep_apart_obstacles(ctx, c, net):
 
 def route_sensitive(ctx, c):
     log = RouteLog()
-    allowed = netroute.copper_layers(ctx)
     nets, skipped = sensitive_nets(ctx, c)
     log.skipped.extend(skipped)
     for net in nets:
         obs, notes = keep_apart_obstacles(ctx, c, net)
         n_before = len(log.failed)
+        allowed = netroute.allowed_layers(ctx, c, net)
         netroute.route_net(ctx, net, allowed, netroute.class_width(ctx, net), log, obstacles=obs)
         if notes and len(log.failed) > n_before:
             n, why = log.failed[-1]

@@ -48,6 +48,24 @@ def layers_from_names(ctx, names):
     return out
 
 
+def net_layer_names(ctx, c, net, base=None):
+    """Copper layer names the constraints let `net` use: `base` names (None = the net's NetRule.layers_allowed, else
+    every copper layer), minus layers with `no_tracks`, minus layers whose `forbidden_netclasses` hold the net's
+    class. Board order."""
+    cu = [ctx.b.GetLayerName(l) for l in copper_layers(ctx)]
+    if base is None:
+        rule = next((r for r in c.nets if r.net == net), None)
+        base = rule.layers_allowed if rule is not None and rule.layers_allowed else cu
+    cls = netclass_of(ctx, net)
+    banned = {lr.layer for lr in c.layers if lr.no_tracks or cls in (lr.forbidden_netclasses or [])}
+    return [n for n in cu if n in base and n not in banned]
+
+
+def allowed_layers(ctx, c, net, base=None):
+    """Layer ids of net_layer_names (the layer rules applied to every script-routed leg)."""
+    return layers_from_names(ctx, net_layer_names(ctx, c, net, base))
+
+
 def side_layer(pad):
     fp = pad.GetParentFootprint()
     return fp.GetLayer() if fp is not None else pn.F_Cu

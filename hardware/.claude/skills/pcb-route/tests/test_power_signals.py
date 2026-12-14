@@ -12,7 +12,7 @@ import critical  # noqa: E402
 import power  # noqa: E402
 import signals  # noqa: E402
 from pcbkit import testing  # noqa: E402
-from pcbkit.constraints import Block, KeepApart  # noqa: E402
+from pcbkit.constraints import Block, KeepApart, LayerRule  # noqa: E402
 
 R06 = ("Resistor_SMD", "R_0603_1608Metric")
 
@@ -98,6 +98,34 @@ class PowerTests(unittest.TestCase):
         log = power.route_power(ctx, c, skip_nets=set())
         self.assertEqual([n for n, _ in log.failed], ["VOUT"])
         self.assertIn("needs via", log.failed[0][1])
+
+    def _tht_pair(self):
+        board = testing.make_board(self.tmp, (30.0, 20.0), 4, {"Power": {"track_width": 0.5, "nets": ["VIN"]}})
+        hdr = ("Connector_PinHeader_2.54mm", "PinHeader_1x02_P2.54mm_Vertical")
+        testing.add_fp(board, "J1", *hdr, (6, 8), nets={"1": "VIN", "2": "GND"})
+        testing.add_fp(board, "J2", *hdr, (22, 8), nets={"1": "VIN", "2": "GND"})
+        return rc_common.Ctx(str(board))
+
+    def test_no_tracks_layer_is_never_used_by_script_legs(self):        # final review I3
+        ctx = self._tht_pair()
+        c = _fx.cons(nets=[_fx.NetRule("VIN", 1.0, 0.5, ["In1.Cu", "In2.Cu"], False, _fx.SRC)],
+                     layers=[LayerRule("In1.Cu", True, [], _fx.SRC)])
+        log = power.route_power(ctx, c, skip_nets=set())                  # THT pads: every layer carries both
+        self.assertEqual(log.failed, [])
+        vin = _fx.tracks_of(ctx, "VIN")
+        self.assertTrue(vin)
+        self.assertEqual({t.GetLayerName() for t in vin}, {"In2.Cu"})   # In1 (first allowed) is a no-tracks plane
+
+    def test_forbidden_netclass_layer_is_skipped(self):
+        ctx = self._tht_pair()
+        c = _fx.cons(nets=[_fx.NetRule("VIN", 1.0, 0.5, None, False, _fx.SRC)],
+                     layers=[LayerRule("F.Cu", False, ["Power"], _fx.SRC)])
+        import netroute
+        self.assertEqual(netroute.net_layer_names(ctx, c, "VIN"), ["In1.Cu", "In2.Cu", "B.Cu"])
+        self.assertEqual(netroute.net_layer_names(ctx, c, "GND"), ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"])
+        log = power.route_power(ctx, c, skip_nets=set())
+        self.assertEqual(log.failed, [])
+        self.assertNotIn("F.Cu", {t.GetLayerName() for t in _fx.tracks_of(ctx, "VIN")})
 
     def test_unknown_current_uses_given_width(self):
         board, _ = testing.boost_fixture(self.tmp)

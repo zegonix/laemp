@@ -15,9 +15,10 @@ def route_power(ctx, c, skip_nets):
         net = rule.net
         if rule.pour or net in skip_nets or net in pour_nets:
             continue
-        allowed = netroute.layers_from_names(ctx, rule.layers_allowed)
+        allowed = netroute.allowed_layers(ctx, c, net)
         if not allowed:
-            log.fail(net, "none of the allowed layers %s exists on the board" % (rule.layers_allowed,))
+            log.fail(net, "no copper layer is left for it (layers_allowed %s, layer rules %s)"
+                     % (rule.layers_allowed, [lr.layer for lr in c.layers]))
             continue
         width = float(rule.min_width_mm or 0.0) or netroute.class_width(ctx, net)
         netroute.route_net(ctx, net, allowed, width, log)

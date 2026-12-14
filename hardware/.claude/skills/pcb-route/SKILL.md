@@ -18,21 +18,26 @@ KiCad's bundled Python (`$py = "C:\Program Files\KiCad\10.0\bin\python.exe"`, ov
 ```
 
 Exit 0 gate passed, 1 gate failed (the board is still written), 2 error (Freerouting missing, constraints stale,
-KiCad error; the message says which). Freerouting is `PCBKIT_FREEROUTING` or
-`%USERPROFILE%\tools\freerouting\freerouting-cli.exe`. A run takes a few minutes; start it in the background.
+`--work` equal to the input board's own work folder, KiCad error; the message says which). `--work` must be a new
+folder: giving pcb-place's work folder (the one holding `proj/<board>`) would copy the board onto itself. Freerouting
+is `PCBKIT_FREEROUTING` or `%USERPROFILE%\tools\freerouting\freerouting-cli.exe`. A run takes a few minutes; start
+it in the background.
 
-Stages, in order: `critical.py` (loop legs, shortest first, locked) -> `pours.py` (zones + refill) -> `power.py`
-(nets with a rule, poured nets skipped) -> `signals.py` (feedback and sensitive nets, keep-apart obstacles) ->
-`vias.py` (thermal vias, GND stitching) -> `freeroute.py` (Freerouting, then post-clean) -> `run_cleanup.py` -> refill
--> layout-gate stage `routed`. Plane layers are derived from the whole-board pour rules, never hard-coded; a
-2-layer board has none. Earlier stages lock their copper, so Freerouting and post-clean leave it alone.
-Details of the Freerouting handling: `references/freerouting.md`.
+Stages, in order: `critical.py` (loop legs, shortest first, ground return at the loop width, then the rest of each
+switching node such as the inductor pad; locked) -> `pours.py` (zones + refill; zone minimum width = the board's
+minimum track width) -> `power.py` (nets with a rule, poured nets skipped) -> `signals.py` (feedback and sensitive
+nets, keep-apart obstacles) -> `vias.py` (thermal vias, GND stitching) -> `freeroute.py` (Freerouting, best of up to
+three runs, then post-clean) -> `run_cleanup.py` -> refill -> layout-gate stage `routed`. Every script-routed leg
+obeys the layer rules: no `no_tracks` layer, no layer that forbids the net's class, only the net rule's
+`layers_allowed`; Freerouting gets the same restrictions as DSN classes. Plane layers are exactly the `no_tracks`
+layers (a GND fill on a signal layer is not a plane). Earlier stages lock their copper, so Freerouting and
+post-clean leave it alone. Details of the Freerouting handling: `references/freerouting.md`.
 
 ## Workflow
 
 1. **Preflight.** Confirm the placement checkpoint was accepted and `constraints.yaml` matches the board (a stale
-   file stops the run with exit 2 and names the part or net). Look for `~*.lck` in the project folder: if KiCad
-   has the project open, ask the user to close it before any apply. Note the board's hash.
+   file stops the run with exit 2 and names the part, net or pad). Look for `~*.lck` in the project folder: if
+   KiCad has the project open, ask the user to close it before any apply.
 2. **Run `route.py`** on the placed board. No part moves after the placement checkpoint: every footprint is kept
    in place by the clean-up, and locked copper (stage tracks, thermal/stitching vias) is never changed by it. If a
    clean-up result changes locked copper it is discarded and `route.md` says so.
@@ -49,9 +54,11 @@ Details of the Freerouting handling: `references/freerouting.md`.
    side by side so the user sees what routing changed. The gate is absolute: 0 unconnected, 0 parity, no DRC item
    beyond `waivers.yaml`, loop areas within limit; a skipped DRC is incomplete, not passed.
 6. **Apply only on the user's go-ahead**: `pcbkit.safewrite.apply_candidate(candidate, project_board,
-   expected_hash, backup_dir)` (refuses while KiCad has the project open or the board hash changed, makes a
-   backup, writes only the board file), then DRC with schematic parity on the project and compare with the report.
-   Never edit `.kicad_pro`. Never commit unless asked.
+   expected_hash, backup_dir)` with `project_board` and `expected_hash` taken from `DIR/source.json` (also in
+   `route.md`): the hash pcb-place recorded before its scratch copy, carried forward by route.py, never a hash taken
+   at apply time, so a project edited since placement is refused. It also refuses while KiCad has the project open,
+   makes a backup and writes only the board file. Then DRC with schematic parity on the project and compare with
+   the report. Never edit `.kicad_pro`. Never commit unless asked.
 7. **Report**: gate table before/after, nets left unrouted and why, loops over limit, parts the clean-up moved,
    TBD currents, where the backup is.
 

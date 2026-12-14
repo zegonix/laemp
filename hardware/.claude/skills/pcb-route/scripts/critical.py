@@ -10,11 +10,6 @@ from rc_common import P, dist  # noqa: E402
 from routelog import RouteLog  # noqa: E402
 
 
-def _shoelace(pts):
-    n = len(pts)
-    return 0.5 * sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
-
-
 def _find_pad(ctx, ref, num):
     for f in ctx.fps:
         if f.GetReference() == ref:
@@ -42,31 +37,59 @@ def _loop_legs(ctx, loop):
     return legs
 
 
+def _is_ground(net):
+    return "GND" in net.upper()
+
+
+def _outer(ctx, c, net):
+    """Outer copper layers the layer rules allow for `net` (loop legs and switching nodes stay off inner layers)."""
+    return [l for l in netroute.allowed_layers(ctx, c, net) if l in (pn.F_Cu, pn.B_Cu)]
+
+
 def route_loops(ctx, c):
-    """Route every loop leg on the footprints' side at max(net rule width, net class width), shortest first.
-    Tracks are locked. A leg that cannot be routed on one layer is logged as failed (reason says why)."""
+    """Route every loop leg on the footprints' side at max(net rule width, net class width), shortest first; a
+    ground (return) leg gets the loop width, the widest of the loop's other legs. Then the rest of each loop's
+    switching node (e.g. the inductor's SW pad) at the switching legs' width. Layers: outer copper the layer rules
+    allow for the net. Tracks are locked. A leg that cannot be routed on one layer is logged as failed."""
     log = RouteLog()
     rule_w = {n.net: float(n.min_width_mm or 0.0) for n in c.nets}
-    legs = []
+
+    def own_w(net):
+        return max(rule_w.get(net, 0.0), netroute.class_width(ctx, net))
+
+    legs, loop_w = [], {}
     for lp in c.loops:
-        legs += _loop_legs(ctx, lp)
+        lp_legs = _loop_legs(ctx, lp)
+        loop_w[lp.id] = max([own_w(n) for _l, n, _a, _b in lp_legs if not _is_ground(n)] or [0.0])
+        legs += [(length, net, pa, pb, lp.id) for length, net, pa, pb in lp_legs]
     legs.sort(key=lambda t: (t[0], t[1], t[2].GetParentFootprint().GetReference(), t[2].GetNumber()))
-    # footprints' side first (leg_layers sorts), then the other outer layer; never an inner layer
-    allowed = [l for l in netroute.copper_layers(ctx) if l in (pn.F_Cu, pn.B_Cu)]
     failed = {}
-    for _length, net, pa, pb in legs:
+    for _length, net, pa, pb, lid in legs:
         if len({netroute.components(ctx, net, [pa, pb]).find(i) for i in (0, 1)}) == 1:
             continue                                     # already joined by copper (an earlier leg or a pre-route)
-        width = max(rule_w.get(net, 0.0), netroute.class_width(ctx, net))
-        ok, why = netroute.route_leg(ctx, net, pa, pb, allowed, width)
+        width = max(own_w(net), loop_w[lid]) if _is_ground(net) else own_w(net)
+        # footprints' side first (leg_layers sorts), then the other outer layer; never an inner layer
+        ok, why = netroute.route_leg(ctx, net, pa, pb, _outer(ctx, c, net), width)
         if not ok:
             failed.setdefault(net, "%s.%s to %s.%s: %s" % (
                 pa.GetParentFootprint().GetReference(), pa.GetNumber(),
                 pb.GetParentFootprint().GetReference(), pb.GetNumber(), why))
     for net in sorted(failed):
         log.fail(net, failed[net])
-    for _length, net, _pa, _pb in legs:
+    for _length, net, _pa, _pb, _lid in legs:
         if net not in failed:
+            log.ok(net)
+    # the switching node: every pad of sw_net joined (the loop legs only reach the loop's own pads)
+    for lp in c.loops:
+        net = lp.sw_net
+        if not net or not any(p.GetNetname() == net for p in ctx.pads):
+            continue
+        width = max([own_w(n) for _l, n, _a, _b in _loop_legs(ctx, lp) if n == net] or [loop_w[lp.id] or own_w(net)])
+        sub = RouteLog()
+        netroute.route_net(ctx, net, _outer(ctx, c, net), width, sub)
+        if sub.failed:
+            log.fail(net, "switching node of %s: %s" % (lp.id, sub.failed[0][1]))
+        elif net not in failed:
             log.ok(net)
     g = netroute.view(ctx)
     for lp in c.loops:                                   # the routed copper decides the loop area, not the pad centres
@@ -74,7 +97,7 @@ def route_loops(ctx, c):
             poly = loops.loop_polygon(g, lp, routed=True)
         except KeyError:
             continue                                     # a loop pad missing from the board is the gate's finding
-        area = abs(_shoelace(poly)) if len(poly) >= 3 else 0.0
+        area = loops.polygon_area(poly) if len(poly) >= 3 else 0.0
         if area > float(lp.max_area_mm2):
             log.fail(lp.id, "routed area %.1f mm² > %.1f mm²" % (area, float(lp.max_area_mm2)))
     return log

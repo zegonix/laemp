@@ -24,9 +24,23 @@ move-and-reroute procedure in `kicad-route-cleanup/references/move-and-reroute.m
 
 ## How pcb-route calls it
 
+- **Plane layers are exactly the `no_tracks` layers** of the constraints' `layers:` rules. A whole-board pour on a
+  layer that may carry tracks (laemp's In2 is the LED/signal layer with a GND fill) is not a plane: it stays a
+  signal layer in the DSN and post-clean keeps its tracks.
+- **Per-net layer rules go into the DSN classes.** KiCad exports every net class as `(class <name> <nets...>
+  (circuit (use_via ...)) (rule ...))` inside `(network ...)`. `patch_dsn` moves the nets whose allowed layers
+  (every non-plane copper layer minus layers whose `forbidden_netclasses` holds the net's class, intersected with
+  the net rule's `layers_allowed`) are fewer than all signal layers into copies of their class named `<name>_L<k>`
+  with `(use_layer F.Cu B.Cu)` added to the `circuit`. Freerouting honours it for traces (checked: unrestricted it
+  put VOUT on In2 of the 4-layer test board, restricted it kept VOUT on F.Cu/B.Cu). A net restricted to a layer
+  its SMD pads are not on cannot fan out and stays unrouted. `route.md` lists the restrictions.
 - Command: `freerouting-cli.exe -de in.dsn -do out.ses -mp <passes> -mt 1`, run with a timeout
-  (`--freerouting-timeout`, default 900 s). Location: `PCBKIT_FREEROUTING` (when set it must exist) or
+  (`--freerouting-timeout`, default 900 s); on timeout the whole process tree is killed (`taskkill /T /F`), so no
+  Java VM is left running. Location: `PCBKIT_FREEROUTING` (when set it must exist) or
   `%USERPROFILE%\tools\freerouting\freerouting-cli.exe`; missing means exit code 2.
+- **Up to three runs, the best one kept.** Freerouting is not deterministic. A run that leaves links open is
+  repeated on the best board so far (a run that made things worse is dropped, the next starts from the best one);
+  every run's board is kept in `DIR/freerouting-<n>/`, and the one with the fewest open links goes on.
 - **Locked copper is left alone.** KiCad's DSN export writes locked tracks as `(type fix)` wiring. The loop,
   power and signal stages lock their tracks and the via stage locks thermal and stitching vias, so Freerouting
   routes only what is still open, and `post_clean` never removes locked items.

@@ -4,12 +4,16 @@ Usage: route.py <placed board> --constraints c.yaml --work DIR [--waivers w.yaml
                 [--freerouting-timeout 900]
 Stages: critical loops -> pours (+refill) -> power (not poured nets) -> sensitive signals -> thermal/stitching vias ->
 Freerouting -> post-clean -> run_cleanup.py -> refill -> layout-gate (stage routed).
-Writes DIR/proj/<board name>.kicad_pcb (the routed board, inside its project copy so net classes load) and DIR/route.md.
-The input project is never written. Exit 0 gate passed, 1 gate failed, 2 error (ToolMissing, stale constraints, ...)."""
+Writes DIR/proj/<board name>.kicad_pcb (the routed board, inside its project copy so net classes load), DIR/route.md
+and DIR/source.json (the project board and its sha256: carried from pcb-place's source.json when the input is its
+placed board, else the input board hashed at the start). DIR must not be the input board's own work folder.
+The input project is never written. Exit 0 gate passed, 1 gate failed, 2 error (ToolMissing, stale constraints,
+--work equal to the input's folder, ...)."""
 import sys
 
 sys.dont_write_bytecode = True
 import argparse  # noqa: E402
+import json  # noqa: E402
 import traceback  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
@@ -44,14 +48,41 @@ FREEROUTING_ATTEMPTS = 3
 
 
 def plane_layers(c, ctx):
-    """Inner copper layers that carry a whole-board pour (a PourRule without feeds_blocks). Derived from the rules and
-    the board's own stackup: a 2-layer board has none."""
-    cu = [ctx.b.GetLayerName(l) for l in netroute.copper_layers(ctx) if l not in (pn.F_Cu, pn.B_Cu)]
-    out = []
-    for p in c.pours:
-        if not p.feeds_blocks:
-            out += [l for l in p.layers if l in cu and l not in out]
-    return out
+    """The plane layers: exactly the board's copper layers named by a `no_tracks` layer rule. A whole-board pour on a
+    layer that may carry tracks (e.g. a GND fill on an inner signal layer) does not make it a plane."""
+    cu = [ctx.b.GetLayerName(l) for l in netroute.copper_layers(ctx)]
+    named = {lr.layer for lr in c.layers if lr.no_tracks}
+    return [l for l in cu if l in named]
+
+
+def net_layers(ctx, c, planes):
+    """({net: [layer names]} for the nets whose allowed layers (layer rules, layers_allowed) are fewer than every
+    non-plane copper layer, notes). Freerouting gets them as restricted classes."""
+    signal = [ctx.b.GetLayerName(l) for l in netroute.copper_layers(ctx)
+              if ctx.b.GetLayerName(l) not in planes]
+    out, notes = {}, []
+    for net in sorted({p.GetNetname() for p in ctx.pads if p.GetNetname()}):
+        allowed = [l for l in netroute.net_layer_names(ctx, c, net) if l in signal]
+        if not allowed:
+            notes.append("%s: no copper layer allowed by the layer rules, Freerouting gets it unrestricted" % net)
+        elif set(allowed) != set(signal):
+            out[net] = allowed
+    return out, notes
+
+
+def _source_record(board):
+    """The project board this run descends from: pcb-place's DIR/source.json when the input is its placed board
+    (DIR/proj/<name>.kicad_pcb), else the input board itself, hashed now."""
+    board = Path(board).resolve()
+    rec = board.parent.parent / "source.json"
+    if board.parent.name == "proj" and rec.is_file():
+        try:
+            d = json.loads(rec.read_text(encoding="utf-8"))
+            if d.get("board") and d.get("sha256"):
+                return {"board": d["board"], "sha256": d["sha256"], "via": str(rec)}
+        except (OSError, ValueError):
+            pass
+    return {"board": str(board), "sha256": safewrite.file_hash(board)}
 
 
 def split_refs(text):
@@ -151,6 +182,9 @@ def main(argv=None):
         print("error: %s" % e, file=sys.stderr)
         md += ["## Run failed", "", "- %s" % e, ""]
         return 2
+    except SameWorkFolder as e:
+        print("error: %s" % e, file=sys.stderr)
+        return 2
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
         print("route error: %s" % e, file=sys.stderr)
@@ -161,27 +195,43 @@ def main(argv=None):
             (work / "route.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 
 
+class SameWorkFolder(Exception):
+    """--work is the folder the input board already lives in."""
+
+
 def _run(a, work, md):
     board = Path(a.board)
     if not board.is_file():
         raise FileNotFoundError("board not found: %s" % board)
+    if (work / "proj").resolve() == board.resolve().parent:
+        raise SameWorkFolder("--work %s is the folder the input board already lives in (%s); give a new folder, "
+                             "e.g. %s-route" % (work, board, work))
     c = cons.load_constraints(a.constraints)
     waivers = drc.load_waivers(a.waivers) if a.waivers else []
     g0 = gatectx.GateCtx(board)
-    errs = cons.validate(c, g0.refs(), g0.nets())
+    errs = cons.validate(c, g0.refs(), g0.nets(), cons.pad_table(g0.rc.fps))
     if errs:
         raise gate.StaleConstraints(errs)
     config.freerouting_exe()                                # fail before routing when Freerouting is missing
+    source = _source_record(board)                          # before anything is copied
     work.mkdir(parents=True, exist_ok=True)
     proj_board = safewrite.scratch_copy(board, work)        # DIR/proj/<name>.kicad_pcb
+    (work / "source.json").write_text(json.dumps({"board": source["board"], "sha256": source["sha256"]}, indent=2),
+                                      encoding="utf-8")
     ctx = rc_common.Ctx(str(proj_board))
     netroute.view(ctx)
     planes = plane_layers(c, ctx)
+    restrict, restrict_notes = net_layers(ctx, c, planes)
     # no part moves after the placement checkpoint: every footprint is kept in place by the clean-up
     keep_refs = list(dict.fromkeys([f.GetReference() for f in ctx.fps] + split_refs(a.keep)))
     md += ["# Route report", "", "- Board: `%s`" % board, "- Constraints: `%s`" % a.constraints,
           "- Routed board: `%s`" % proj_board,
-          "- Plane layers (whole-board pours): %s" % (", ".join(planes) or "none"), ""]
+          "- Source board: `%s`, sha256 `%s`%s (pass this hash to apply_candidate)"
+          % (source["board"], source["sha256"], " (from %s)" % source["via"] if source.get("via") else ""),
+          "- Plane layers (`no_tracks` layer rules): %s" % (", ".join(planes) or "none"),
+          "- Freerouting layer restrictions: %s" % (", ".join("%s: %s" % (n, "/".join(l)) for n, l in
+                                                             sorted(restrict.items())) or "none")]
+    md += ["- note: %s" % n for n in restrict_notes] + [""]
 
     # stage 1: switching loops
     md += _log_md("Stage 1: switching loops", critical.route_loops(ctx, c))
@@ -207,17 +257,26 @@ def _run(a, work, md):
     pours.refill(ctx.b)
     ctx.save(str(proj_board))
 
-    # stage 6: Freerouting
-    fr, counts = None, []
-    for attempt in range(1, FREEROUTING_ATTEMPTS + 1):      # Freerouting is not deterministic: a run that leaves
-        fr = freeroute.run(ctx.b, work / ("freerouting-%d" % attempt), planes, passes=a.passes,   # links open is
-                           timeout=a.freerouting_timeout)   # repeated on its own result (the new wiring is unlocked)
+    # stage 6: Freerouting. It is not deterministic: a run that leaves links open is repeated on the best result so
+    # far (its new wiring is unlocked); the run with the fewest open links is kept, not the last one
+    counts, best, fb = [], None, ctx.b
+    for attempt in range(1, FREEROUTING_ATTEMPTS + 1):
+        adir = work / ("freerouting-%d" % attempt)
+        fr = freeroute.run(fb, adir, planes, passes=a.passes, timeout=a.freerouting_timeout, net_layers=restrict)
         counts.append(fr["unrouted"])
+        apath = adir / proj_board.name                      # each run's board, with the project file so classes load
+        _save(fb, apath)
+        shutil.copy2(proj_board.with_suffix(".kicad_pro"), apath.with_suffix(".kicad_pro"))
+        if best is None or fr["unrouted"] < best[0]:
+            best = (fr["unrouted"], attempt, apath, fr)
         if not fr["unrouted"]:
             break
-    _save(ctx.b, proj_board)
+        if fr["unrouted"] > best[0] and attempt < FREEROUTING_ATTEMPTS:
+            fb = pn.LoadBoard(str(best[2]))                 # this run made it worse: retry from the best board
+    shutil.copy2(best[2], proj_board)
     md += ["## Stage 6: Freerouting", "", "- unrouted connections after each run: %s" % ", ".join(map(str, counts)),
-           "- log tail:", "", "```", "\n".join(fr["log"].splitlines()[-8:]), "```", ""]
+           "- kept run %d (fewest unrouted connections: %d)" % (best[1], best[0]),
+           "- log tail:", "", "```", "\n".join(best[3]["log"].splitlines()[-8:]), "```", ""]
     # stage 7: post-clean
     pc = freeroute.post_clean(proj_board, c, planes)
     md += ["## Post-clean", ""] + ["- %s: %s" % (k, pc[k]) for k in (

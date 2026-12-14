@@ -6,7 +6,9 @@ Problems that do not stop the run (a rule layer the board lacks, a net the board
 stays too narrow) are appended to the module-level list `notes`, which is cleared at the start of every make_pours
 call; callers (the orchestrator) report it. No layer name is hard-coded: layers come from the rules and the board.
 """
+import json
 import sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 
@@ -37,11 +39,29 @@ def _nm(mm):
 
 
 # ---- project rules (net classes come from the .kicad_pro: LoadBoard under -I applies none) -----------------------
+FALLBACK_MIN_TRACK_MM = 0.2
+
+
+def min_track_width(board, board_path):
+    """The board's minimum track width: the .kicad_pro design rule, else the board's design settings, else 0.2 mm."""
+    pro = Path(board_path).with_suffix(".kicad_pro")
+    if pro.is_file():
+        try:
+            v = json.loads(pro.read_text(encoding="utf-8"))["board"]["design_settings"]["rules"]["min_track_width"]
+            if v and float(v) > 0:
+                return float(v)
+        except (KeyError, ValueError, TypeError):
+            pass
+    v = pn.ToMM(board.GetDesignSettings().m_TrackMinWidth)
+    return v if v > 0 else FALLBACK_MIN_TRACK_MM
+
+
 class Rules:
     def __init__(self, board):
         name = board.GetFileName() or "unsaved.kicad_pcb"
         self.classes, edge = rc_common.load_rules(name)
         self.edge_mm = edge if edge and edge > 0 else FALLBACK_EDGE_MM
+        self.min_track_mm = min_track_width(board, name)
         self._g = gatectx.GateCtx.from_board(board, name)
 
     def cls(self, net):
@@ -183,7 +203,9 @@ def _new_zone(board, rule, lid, layer_name, poly, rules, priority):
     z.SetAssignedPriority(priority)
     z.SetFillMode(pn.ZONE_FILL_MODE_POLYGONS)
     z.SetPadConnection(pn.ZONE_CONNECTION_THERMAL)
-    z.SetMinThickness(_nm(rules.track_width(rule.net)))
+    # the board's minimum track width, not the net-class width: a 0.8 mm minimum would starve fine-pitch pads (the
+    # neck width is checked separately by the gate's neck_ok)
+    z.SetMinThickness(_nm(rules.min_track_mm))
     z.SetLocalClearance(_nm(rules.clearance(rule.net)))
     z.SetZoneName(zone_name(rule.net, layer_name, not rule.feeds_blocks))
     _set_outline(z, poly)

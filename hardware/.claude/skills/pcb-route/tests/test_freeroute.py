@@ -104,6 +104,105 @@ class FreerouteTests(unittest.TestCase):
         freeroute.patch_dsn(self.sample, out, [])
         self.assertEqual(out.read_text(), self.sample.read_text())
 
+    def test_patch_dsn_restricts_nets_to_their_layers(self):           # final review I2
+        out = self.tmp / "out.dsn"
+        freeroute.patch_dsn(self.sample, out, [], {"VIN": ["F.Cu", "B.Cu"], "VOUT": ["F.Cu", "B.Cu"],
+                                                   "SW": ["F.Cu"]})
+        t = out.read_text()
+        self.assertEqual(t.count("("), t.count(")"))
+        classes = {m.group(1): m.group(2).split() for m in re.finditer(r"\(class (\S+) ([^(]*)", t)}
+        self.assertEqual(set(classes), {"kicad_default", "kicad_default_L1", "kicad_default_L2"})
+        self.assertNotIn("VIN", classes["kicad_default"])
+        self.assertIn("FB", classes["kicad_default"])
+        by_nets = {tuple(sorted(v)): k for k, v in classes.items()}
+        self.assertIn(("VIN", "VOUT"), by_nets)
+        self.assertIn(("SW",), by_nets)
+        for name, layers in ((by_nets[("VIN", "VOUT")], "F.Cu B.Cu"), (by_nets[("SW",)], "F.Cu")):
+            body = t[t.index("(class %s " % name):]
+            body = body[:freeroute._close_of(body, 0) + 1]
+            self.assertIn("(circuit (use_layer %s)" % layers, body)
+            self.assertIn('(use_via "Via[0-3]_600:300_um")', body)
+            self.assertIn("(width 200)", body)
+
+    def test_patch_dsn_keeps_quoted_net_names(self):
+        src = self.tmp / "q.dsn"
+        src.write_text('(pcb x (network (class "my class" "/a/B+" "Net-(C1-Pad2)" C\n (circuit (use_via v)) '
+                       '(rule (width 200)))))', encoding="utf-8")
+        out = self.tmp / "q-out.dsn"
+        freeroute.patch_dsn(src, out, [], {"/a/B+": ["B.Cu"]})
+        t = out.read_text()
+        self.assertRegex(t, r'\(class "my class" "Net-\(C1-Pad2\)" C\s+\(circuit \(use_via v\)\)')
+        self.assertRegex(t, r'\(class "my class_L1" "/a/B\+"\s+\(circuit \(use_layer B\.Cu\) \(use_via v\)\)')
+        self.assertEqual(t.count("("), t.count(")"))
+
+    def test_run_obeys_net_layer_restrictions(self):                  # final review I2, Freerouting reads use_layer
+        board, _ = testing.boost_fixture(self.tmp, layers=4)
+        b = pcbnew.LoadBoard(str(board))
+        # unrestricted, Freerouting puts VOUT on In2 and SW on In1 here; restricted, both stay on the outer layers
+        allowed = {"VOUT": ["F.Cu", "B.Cu"], "SW": ["F.Cu", "B.Cu"]}
+        res = freeroute.run(b, self.tmp / "fr", [], passes=5, net_layers=allowed)
+        self.assertIn("(use_layer F.Cu B.Cu)", (self.tmp / "fr" / "in.dsn").read_text())
+        self.assertEqual(res["unrouted"], 0, res["log"][-400:])
+        for t in b.Tracks():
+            if t.GetClass() == "PCB_TRACK" and t.GetNetname() in allowed:
+                self.assertIn(t.GetLayerName(), allowed[t.GetNetname()], t.GetNetname())
+        self.assertTrue(any(t.GetNetname() == "VOUT" for t in b.Tracks()))
+
+    def test_post_clean_keeps_tracks_on_a_filled_signal_layer(self):  # final review I2
+        board, _ = testing.boost_fixture(self.tmp, layers=4)
+        testing.add_zone(board, "GND", "In2.Cu", (1, 1, 49, 49))
+        a, b_ = pad_pos(board, "C1", "1"), pad_pos(board, "C3", "1")
+        testing.add_track(board, "VIN", [a, b_], 0.3, layer="In2.Cu")       # joined to both pads by vias
+        add_via(board, "VIN", a)
+        add_via(board, "VIN", b_)
+        import rc_common
+        import route
+        c = _fx.cons(pours=[PourRule("GND", ["In2.Cu"], 0.3, [], False, 0, _fx.SRC)])
+        planes = route.plane_layers(c, rc_common.Ctx(str(board)))
+        self.assertEqual(planes, [])                                     # a GND fill does not make In2 a plane
+        res = freeroute.post_clean(board, c, planes)
+        self.assertEqual(res["plane_tracks_removed"], 0)
+        self.assertTrue(any(t.GetLayerName() == "In2.Cu" and t.GetNetname() == "VIN"
+                            for t in pcbnew.LoadBoard(str(board)).Tracks()))
+
+    def test_timeout_kills_the_process_tree(self):                    # final review minor
+        import os
+        import subprocess
+        board, _ = testing.boost_fixture(self.tmp)
+        calls = []
+
+        class Hung:
+            pid = 4242
+            returncode = None
+
+            def __init__(self, *a, **k):
+                self.n = 0
+
+            def communicate(self, timeout=None):
+                self.n += 1
+                if self.n == 1:
+                    raise subprocess.TimeoutExpired("freerouting", timeout)
+                return "", ""
+
+            def kill(self):
+                calls.append("kill")
+
+        real_popen, real_run = freeroute.subprocess.Popen, freeroute.subprocess.run
+        old = os.environ.get("PCBKIT_FREEROUTING")
+        os.environ["PCBKIT_FREEROUTING"] = sys.executable                  # any existing file passes the lookup
+        freeroute.subprocess.Popen = Hung
+        freeroute.subprocess.run = lambda cmd, **k: calls.append(cmd)
+        try:
+            with self.assertRaisesRegex(RuntimeError, "timed out after 3 s"):
+                freeroute.run(pcbnew.LoadBoard(str(board)), self.tmp / "fr", [], timeout=3)
+        finally:
+            freeroute.subprocess.Popen, freeroute.subprocess.run = real_popen, real_run
+            if old is None:
+                del os.environ["PCBKIT_FREEROUTING"]
+            else:
+                os.environ["PCBKIT_FREEROUTING"] = old
+        self.assertIn(["taskkill", "/T", "/F", "/PID", "4242"], calls)
+
     def _board_with_stubs(self):
         board, _ = testing.boost_fixture(self.tmp, layers=4)
         d1 = pad_pos(board, "D1", "1")

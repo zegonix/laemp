@@ -1,6 +1,7 @@
 import _paths  # noqa: F401
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import rc_common  # noqa: E402
 import shutil  # noqa: E402
 import route  # noqa: E402
 from pcbkit import config, drc, testing  # noqa: E402
-from pcbkit.constraints import PourRule, save_constraints  # noqa: E402
+from pcbkit.constraints import LayerRule, PourRule, save_constraints  # noqa: E402
 
 ROUTE = Path(__file__).resolve().parents[1] / "scripts" / "route.py"
 
@@ -75,14 +76,84 @@ class RouteCliTests(unittest.TestCase):
         self.assertIn("NO_SUCH_NET", out)
         self.assertFalse((self.tmp / "work" / "route.md").exists())
 
-    def test_plane_layers_come_from_whole_board_pours_and_the_stackup(self):
+    def test_plane_layers_are_exactly_the_no_tracks_layers(self):      # final review I2 ruling
         board4, _ = testing.boost_fixture(self.tmp / "a", layers=4)
         board2, _ = testing.boost_fixture(self.tmp / "b", layers=2)
-        c = _fx.cons(pours=[PourRule("GND", ["In1.Cu"], 0.3, [], False, 0, _fx.SRC),
-                            PourRule("VOUT", ["In2.Cu", "F.Cu"], 0.3, ["B1"], False, 1, _fx.SRC),
-                            PourRule("VIN", ["B.Cu"], 0.3, [], False, 0, _fx.SRC)])
+        pours = [PourRule("GND", ["In1.Cu", "In2.Cu"], 0.3, [], False, 0, _fx.SRC),
+                 PourRule("VOUT", ["In2.Cu", "F.Cu"], 0.3, ["B1"], False, 1, _fx.SRC),
+                 PourRule("VIN", ["B.Cu"], 0.3, [], False, 0, _fx.SRC)]
+        c = _fx.cons(pours=pours)
+        self.assertEqual(route.plane_layers(c, rc_common.Ctx(str(board4))), [])      # pours alone make no plane
+        c = _fx.cons(pours=pours, layers=[LayerRule("In1.Cu", True, [], _fx.SRC),
+                                          LayerRule("In2.Cu", False, ["Power"], _fx.SRC)])
         self.assertEqual(route.plane_layers(c, rc_common.Ctx(str(board4))), ["In1.Cu"])
         self.assertEqual(route.plane_layers(c, rc_common.Ctx(str(board2))), [])
+
+    def test_net_layers_for_freerouting(self):                         # final review I2
+        board4, _ = testing.boost_fixture(self.tmp / "a", layers=4)
+        ctx = rc_common.Ctx(str(board4))
+        c = _fx.cons(layers=[LayerRule("In1.Cu", True, [], _fx.SRC), LayerRule("In2.Cu", False, ["Power"], _fx.SRC)],
+                     nets=[_fx.NetRule("FB", None, 0.2, ["F.Cu"], False, _fx.SRC)])
+        restrict, notes = route.net_layers(ctx, c, route.plane_layers(c, ctx))
+        self.assertEqual(notes, [])
+        for net in ("VIN", "VOUT", "GND", "SW"):                         # the fixture's Power class
+            self.assertEqual(restrict[net], ["F.Cu", "B.Cu"], net)
+        self.assertEqual(restrict["FB"], ["F.Cu"])
+        self.assertNotIn("SIG_A", restrict)                              # In1 is a plane: F, In2, B is everything
+
+    def test_work_folder_of_the_input_board_exits_2(self):            # final review minor
+        board, _ = testing.boost_fixture(self.tmp / "placed")           # <tmp>/placed/proj/proj.kicad_pcb
+        cfile = write_constraints(self.tmp / "c.yaml")
+        rc, out = run_route(board, cfile, self.tmp / "placed")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("is the folder the input board already lives in", out)
+        self.assertNotIn("SameFileError", out)
+
+    def test_best_freerouting_run_is_kept_and_source_is_carried(self):  # final review I5 + minor
+        board, _ = testing.boost_fixture(self.tmp / "placed")           # a pcb-place work folder
+        (self.tmp / "placed" / "source.json").write_text(
+            json.dumps({"board": r"C:\proj\x.kicad_pcb", "sha256": "ab" * 32}), encoding="utf-8")
+        cfile = write_constraints(self.tmp / "c.yaml")
+        work = self.tmp / "work"
+        counts = iter([5, 7, 2])
+        seen = []
+
+        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None):
+            k = len(seen) + 1
+            markers = sorted(round(pn.ToMM(t.GetStart().y)) for t in b.Tracks() if t.GetNetname() == "SIG_A")
+            seen.append(markers)
+            t = pn.PCB_TRACK(b)                                       # a locked marker: post-clean keeps it
+            t.SetStart(rc_common.V(1.0, float(k)))
+            t.SetEnd(rc_common.V(2.0, float(k)))
+            t.SetWidth(pn.FromMM(0.2))
+            t.SetLayer(pn.F_Cu)
+            t.SetNet(b.FindNet("SIG_A"))
+            t.SetLocked(True)
+            b.Add(t)
+            Path(fwork).mkdir(parents=True, exist_ok=True)
+            return {"unrouted": next(counts), "log": "fake run %d" % k}
+
+        def fake_cleanup(proj_board, cwork, keep_refs):
+            return False, "skipped in this test", None
+
+        real_run, real_clean = route.freeroute.run, route.run_cleanup
+        route.freeroute.run, route.run_cleanup = fake_run, fake_cleanup
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = route.main([str(board), "--constraints", str(cfile), "--work", str(work)])
+        finally:
+            route.freeroute.run, route.run_cleanup = real_run, real_clean
+        self.assertIn(rc, (0, 1))
+        self.assertEqual(seen, [[], [1], [1]])               # run 3 restarts from run 1 (run 2 made it worse)
+        final = pn.LoadBoard(str(work / "proj" / board.name))
+        marks = sorted(round(pn.ToMM(t.GetStart().y)) for t in final.Tracks() if t.GetNetname() == "SIG_A")
+        self.assertEqual(marks, [1, 3])                       # the kept board is run 3's, built on run 1's
+        report = (work / "route.md").read_text(encoding="utf-8")
+        self.assertIn("unrouted connections after each run: 5, 7, 2", report)
+        self.assertIn("kept run 3", report)
+        self.assertIn("ab" * 32, report)
+        self.assertEqual(json.loads((work / "source.json").read_text(encoding="utf-8")),
+                         {"board": r"C:\proj\x.kicad_pcb", "sha256": "ab" * 32})
 
     def test_route_end_to_end_boost(self):
         board, _ = testing.boost_fixture(self.tmp)
