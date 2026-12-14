@@ -72,6 +72,11 @@ class BlocksTest(unittest.TestCase):
         self.assertFalse([b for b in find_blocks(self.sch, self.refs, rail_nets(self.sch))
                           if b.kind == "misc"])
 
+    def test_rail_and_ground_match_after_hierarchical_prefix(self):
+        sch = {"components": [], "nets": {"/power/+15V": {"pins": []}, "/power/GND": {"pins": []},
+                                          "/power/SW": {"pins": []}}}
+        self.assertEqual(rail_nets(sch), {"/power/+15V", "/power/GND"})
+
     def test_missing_optional_keys(self):
         sch = {"components": [{"reference": "U1", "type": "ic"}, {"reference": "R1", "type": "resistor"}],
                "nets": {}}

@@ -20,8 +20,13 @@ def natkey(ref):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", ref)]
 
 
+def base_name(net):
+    """Net name without its hierarchical sheet path ('/power/+15V' -> '+15V')."""
+    return (net or "").rsplit("/", 1)[-1]
+
+
 def is_ground(net):
-    return bool(GROUND_RE.match(net or ""))
+    return bool(GROUND_RE.match(base_name(net)))
 
 
 def _nets(sch):
@@ -40,7 +45,7 @@ def rail_nets(sch):
     """GND + nets named like power rails or touching >= 8 pins."""
     out = set()
     for name, net in _nets(sch).items():
-        if is_ground(name) or RAIL_RE.match(name) or len(_pins(net)) >= 8:
+        if is_ground(name) or RAIL_RE.match(base_name(name)) or len(_pins(net)) >= 8:
             out.add(name)
     return out
 
