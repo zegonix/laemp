@@ -1,0 +1,387 @@
+"""pcb-place CLI: place all parts of a KiCad board from scratch, grouped by function block.
+
+Usage: place.py <board> --constraints c.yaml --work DIR [--seed 1] [--lock "J1,J2,..."]
+Works on a scratch copy: DIR/proj/<name>.kicad_pcb (placed), DIR/placement.md, DIR/top.png, DIR/bottom.png.
+The project board is never written. Exit 0 placed and gate passed, 1 placement gate failed (outputs still written),
+2 error or stale constraints, 3 no locked footprint, 4 a block does not fit (or cannot be placed in itself)."""
+import sys
+
+sys.dont_write_bytecode = True
+import argparse  # noqa: E402
+import itertools  # noqa: E402
+import json  # noqa: E402
+import math  # noqa: E402
+from dataclasses import replace  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+_HERE = Path(__file__).resolve().parent
+_SKILLS = _HERE.parents[1]
+for _p in (_SKILLS / "_pcbkit", _SKILLS / "layout-gate" / "scripts", _HERE):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+import pcbnew as pn  # noqa: E402
+
+import gate  # noqa: E402
+import gatectx  # noqa: E402
+import geom  # noqa: E402
+import inter  # noqa: E402
+import intra  # noqa: E402
+import locks  # noqa: E402
+import render_blocks  # noqa: E402
+import strip  # noqa: E402
+from checks import loops as gate_loops  # noqa: E402
+from checks import proximity  # noqa: E402
+from pcbkit import constraints as cons  # noqa: E402
+from pcbkit import safewrite  # noqa: E402
+
+RAIL_WEIGHT = 2
+FALLBACK_EDGE_CLEARANCE_MM = 0.5
+KEEP_APART_BLOCK_SLACK_MM = 2 * intra.MARGIN_MM    # block rectangles carry a 1 mm margin on every side
+
+
+class Exit(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def _mm(v):
+    return pn.ToMM(v)
+
+
+def _vec(x, y):
+    return pn.VECTOR2I(int(round(pn.FromMM(x))), int(round(pn.FromMM(y))))
+
+
+def _pose(fp):
+    p = fp.GetPosition()
+    return (_mm(p.x), _mm(p.y), fp.GetOrientationDegrees())
+
+
+def _rot_point(x, y, rot):
+    """Turn (x, y) by `rot` degrees (multiple of 90), KiCad convention (counter-clockwise on screen, y down)."""
+    rot = int(round(rot)) % 360
+    return {0: (x, y), 90: (y, -x), 180: (-x, -y), 270: (-y, x)}[rot]
+
+
+def _rect_poly(r):
+    ps = pn.SHAPE_POLY_SET()
+    ol = pn.SHAPE_LINE_CHAIN()
+    for x, y in ((r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)):
+        ol.Append(_vec(x, y))
+    ol.SetClosed(True)
+    ps.AddOutline(ol)
+    return ps
+
+
+def _is_gnd(net):
+    return "GND" in net.upper()
+
+
+def block_nets(c, fps, block_of):
+    """Weighted connection counts between blocks: {(a, b): n}, a < b.
+    Every net shared by two blocks (pads of their members) counts 1, x2 for the nets named in the constraints'
+    `nets` (power rails). Ground nets count as rails but only once per block pair in total, so GND does not
+    dominate the arrangement."""
+    per_net = {}
+    for ref, bid in block_of.items():
+        for pad in fps[ref].Pads():
+            if pad.GetNetname():
+                per_net.setdefault(pad.GetNetname(), set()).add(bid)
+    rails = {n.net for n in c.nets}
+    out, gnd_done = {}, set()
+    for net, bids in sorted(per_net.items()):
+        for a, b in itertools.combinations(sorted(bids), 2):
+            if _is_gnd(net):
+                if (a, b) in gnd_done:
+                    continue
+                gnd_done.add((a, b))
+                w = RAIL_WEIGHT
+            else:
+                w = RAIL_WEIGHT if net in rails else 1
+            out[(a, b)] = out.get((a, b), 0) + w
+    return out
+
+
+def edge_clearance_mm(board, board_path):
+    """Copper-to-edge clearance: project rule, else the board's design settings, else 0.5 mm."""
+    pro = Path(board_path).with_suffix(".kicad_pro")
+    if pro.is_file():
+        try:
+            v = json.loads(pro.read_text(encoding="utf-8"))["board"]["design_settings"]["rules"]["min_copper_edge_clearance"]
+            if v and float(v) > 0:
+                return float(v)
+        except (KeyError, ValueError, TypeError):
+            pass
+    v = _mm(board.GetDesignSettings().m_CopperEdgeClearance)
+    return v if v > 0 else FALLBACK_EDGE_CLEARANCE_MM
+
+
+def board_area(board, board_path):
+    area = pn.SHAPE_POLY_SET()
+    if not board.GetBoardPolygonOutlines(area, True) or area.OutlineCount() == 0:
+        raise Exit(2, "the board has no closed outline on Edge.Cuts")
+    area.Deflate(pn.FromMM(edge_clearance_mm(board, board_path)), pn.CORNER_STRATEGY_CHAMFER_ALL_CORNERS,
+                 pn.FromMM(0.01))
+    if area.OutlineCount() == 0:
+        raise Exit(4, "the board is too small: nothing is left inside the copper-to-edge clearance")
+    return area
+
+
+def _save(board, path):
+    pro = Path(path).with_suffix(".kicad_pro")
+    keep = pro.read_bytes() if pro.exists() else None       # SaveBoard rewrites the project file
+    try:
+        pn.SaveBoard(str(path), board)
+    finally:
+        if keep is not None:
+            pro.write_bytes(keep)
+
+
+class Plan:
+    """Per-block bookkeeping between the placement stages."""
+
+    def __init__(self, blk, eff, pinned):
+        self.blk, self.eff, self.pinned = blk, eff, pinned
+        self.poses = {}          # pinned: board poses; unpinned: block-local poses (anchor at the origin)
+        self.geom = None
+
+
+def arrange(board, c, scratch, seed):
+    """Run intra and inter placement on the in-memory `board`. Returns (final poses {ref: (x, y, rot)}, plans)."""
+    fps = {f.GetReference(): f for f in board.GetFootprints()}
+    block_of = {}
+    for blk in c.blocks:
+        for r in [blk.anchor] + list(blk.members):
+            block_of.setdefault(r, blk.id)
+
+    plans = []
+    for blk in c.blocks:
+        free = [m for m in dict.fromkeys(blk.members) if m != blk.anchor and not fps[m].IsLocked()]
+        plans.append(Plan(blk, replace(blk, members=[blk.anchor] + free), fps[blk.anchor].IsLocked()))
+
+    locked_fps = [f for f in board.GetFootprints() if f.IsLocked()]
+    placed_rects = []                      # courtyards of already placed members of pinned blocks
+    for pl in sorted(plans, key=lambda p: not p.pinned):
+        blk, eff = pl.blk, pl.eff
+        members = set(eff.members)
+        loops = [lp for lp in c.loops if lp.block == blk.id]
+        try:
+            if pl.pinned:
+                # target in the block or locked (ruling R10); a locked non-anchor member is an obstacle and a target (R11)
+                near = [k for k in c.keep_near if k.ref in members and (k.to_ref in members or fps[k.to_ref].IsLocked())]
+                obstacles = [geom.courtyard(f) for f in locked_fps if f.GetReference() not in members]
+                obstacles += [_rect_poly(r) for r in placed_rects]
+                pl.poses = intra.place_block(board, eff, loops, near, _pose(fps[blk.anchor]), obstacles)
+                for ref, (x, y, rot) in pl.poses.items():
+                    placed_rects.append(geom.local_model(fps[ref], rot)[0].moved(x, y))
+                pl.geom = inter.BlockGeom(blk.id, intra.block_outline(board, pl.poses), True, (0.0, 0.0, 0.0))
+            else:
+                # the block-local frame cannot honour a keep-near target outside the block, those are checked by the gate
+                near = [k for k in c.keep_near if k.ref in members and k.to_ref in members]
+                pl.poses = intra.place_block(board, eff, loops, near, None, [])
+                pl.geom = inter.BlockGeom(blk.id, intra.block_outline(board, pl.poses), False, (0.0, 0.0, 0.0))
+        except intra.PlacementError as e:
+            raise Exit(4, "block %s cannot be placed: %s" % (e.block or blk.id, e))
+
+    ids = {pl.blk.id for pl in plans}
+    apart = []
+    for k in c.keep_apart:
+        a, b = block_of.get(k.a), block_of.get(k.b)
+        if a and b and a != b and a in ids and b in ids:
+            apart.append(cons.KeepApart(a, b, max(0.0, k.min_mm - KEEP_APART_BLOCK_SLACK_MM), k.source))
+    pinned_anchors = {pl.blk.anchor for pl in plans if pl.pinned}
+    obstacles = [geom.courtyard(f) for f in locked_fps if f.GetReference() not in pinned_anchors]
+    try:
+        block_poses = inter.place_blocks([pl.geom for pl in plans], list(c.flow), board_area(board, scratch), obstacles,
+                                         apart, block_nets(c, fps, block_of), seed)
+    except inter.NoFit as e:
+        raise Exit(4, "block %s does not fit on the board (no room inside the outline for its rectangle)" % e.args[0])
+
+    final = {}
+    for pl in plans:
+        if pl.pinned:
+            final.update(pl.poses)
+            continue
+        bx, by, brot = block_poses[pl.blk.id]
+        for ref, (x, y, rot) in pl.poses.items():
+            rx, ry = _rot_point(x, y, brot)
+            final[ref] = (bx + rx, by + ry, rot + brot)
+    return final, plans, block_of
+
+
+def apply_poses(board, final):
+    for f in board.GetFootprints():
+        ref = f.GetReference()
+        if ref in final and not f.IsLocked():
+            x, y, rot = final[ref]
+            f.SetPosition(_vec(x, y))
+            f.SetOrientationDegrees(rot)
+
+
+def apply_sides(board, c):
+    """Flip members of blocks whose `side` differs from their current side (locked parts never move)."""
+    for blk in c.blocks:
+        if blk.side not in ("F", "B"):
+            continue
+        for f in board.GetFootprints():
+            if f.GetReference() in set(blk.members) | {blk.anchor} and not f.IsLocked() \
+                    and f.IsFlipped() != (blk.side == "B"):
+                f.Flip(f.GetPosition(), pn.FLIP_DIRECTION_TOP_BOTTOM)
+
+
+def _mst_len(pts):
+    if len(pts) < 2:
+        return 0.0
+    seen, best, total = {0}, {i: math.hypot(pts[i][0] - pts[0][0], pts[i][1] - pts[0][1]) for i in range(1, len(pts))}, 0.0
+    while best:
+        i = min(best, key=best.get)
+        total += best.pop(i)
+        seen.add(i)
+        for j in best:
+            best[j] = min(best[j], math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]))
+    return total
+
+
+def report_md(board_name, cfile, scratch, c, results, block_of, moved, locked, unassigned, seed):
+    g = gatectx.GateCtx(scratch)
+    L = ["# Placement report", "", "- Board: `%s`" % board_name, "- Constraints: `%s`" % cfile,
+         "- Seed: %d" % seed,
+         "- Parts: %d moved, %d locked (not moved), %d not in any block (left where they were)"
+         % (moved, locked, unassigned), ""]
+    L += ["## Placement gate", "", "| check | value | limit | pass |", "|---|---|---|---|"]
+    for r in results:
+        L.append("| %s | %s | %s | %s |" % (r.name, gate._fmt(r.value), gate._fmt(r.limit), "yes" if r.passed else "NO"))
+    L.append("")
+    for r in results:
+        if not r.passed:
+            L += ["Failing %s (%d):" % (r.name, len(r.offenders))]
+            for o in r.offenders[:10]:
+                at = " at (%.2f, %.2f) mm" % (o.x, o.y) if o.x is not None and o.y is not None else ""
+                L.append("- %s%s: %s" % (o.what, at, o.detail))
+            L.append("")
+
+    L += ["## Switching loops (pad-centre polygon)", "", "| loop | block | area mm2 | limit mm2 | ok |", "|---|---|---|---|---|"]
+    for lp in c.loops:
+        poly = gate_loops.loop_polygon(g, lp, routed=False)
+        if len(poly) < 3:
+            L.append("| %s | %s | - | %g | not checked (<3 pads) |" % (lp.id, lp.block, lp.max_area_mm2))
+            continue
+        a = abs(gate_loops._shoelace(poly))
+        L.append("| %s | %s | %.2f | %g | %s |" % (lp.id, lp.block, a, lp.max_area_mm2, "yes" if a <= lp.max_area_mm2 else "NO"))
+    if not c.loops:
+        L.append("| (none) | | | | |")
+    L.append("")
+
+    L += ["## Keep-near (pad centre to pad centre)", "", "| part | target | distance mm | max mm | ok | note |",
+          "|---|---|---|---|---|---|"]
+    for k in c.keep_near:
+        fp = next((f for f in g.rc.fps if f.GetReference() == k.ref), None)
+        try:
+            t = g.pad(k.to_ref, k.to_pad).GetPosition()
+            d = min(math.hypot(_mm(p.GetPosition().x - t.x), _mm(p.GetPosition().y - t.y)) for p in fp.Pads())
+        except (KeyError, ValueError, AttributeError):
+            L.append("| %s | %s.%s | - | %g | NO | target or pads missing |" % (k.ref, k.to_ref, k.to_pad, k.max_mm))
+            continue
+        cross = block_of.get(k.ref) != block_of.get(k.to_ref)
+        note = "cross-block, checked by gate" if cross else ""
+        L.append("| %s | %s.%s | %.2f | %g | %s | %s |" % (k.ref, k.to_ref, k.to_pad, d, k.max_mm,
+                                                           "yes" if d <= k.max_mm else "NO", note))
+    if not c.keep_near:
+        L.append("| (none) | | | | | |")
+    L.append("")
+
+    L += ["## Keep-apart (edge to edge)", "", "| a | b | distance mm | min mm | ok |", "|---|---|---|---|---|"]
+    for k in c.keep_apart:
+        sa, sb = proximity._side(g, k.a), proximity._side(g, k.b)
+        if sa is None or sb is None:
+            L.append("| %s | %s | - | %g | not measurable |" % (k.a, k.b, k.min_mm))
+            continue
+        d = min(proximity._shape_dist(s1, s2) for s1 in sa[0] for s2 in sb[0])
+        L.append("| %s | %s | %.2f | %g | %s |" % (k.a, k.b, d, k.min_mm, "yes" if d >= k.min_mm else "NO"))
+    if not c.keep_apart:
+        L.append("| (none) | | | | |")
+    L.append("")
+
+    total, unrouted = 0.0, 0
+    for net in sorted(g.nets()):
+        pads = g.pads_of_net(net)
+        if len(pads) >= 2:
+            total += _mst_len([(_mm(p.GetPosition().x), _mm(p.GetPosition().y)) for p in pads])
+            unrouted += 1
+    L += ["## Connection length", "",
+          "Total minimum spanning tree length of pad centres, %d nets: %.1f mm." % (unrouted, total), ""]
+    L += ["## TBD currents", ""] + (["- %s" % n for n in c.tbd] or ["- none"]) + [""]
+    return "\n".join(L)
+
+
+def run(board, cfile, work, seed=1, lock_refs=None):
+    board, work = Path(board), Path(work)
+    if not board.is_file():
+        raise Exit(2, "board not found: %s" % board)
+    c = cons.load_constraints(cfile)
+    scratch = safewrite.scratch_copy(board, work)
+    probe = pn.LoadBoard(str(scratch))
+    errs = cons.validate(c, {f.GetReference() for f in probe.GetFootprints()},
+                         {n.GetNetname() for n in probe.GetNetInfo().NetsByNetcode().values() if n.GetNetname()})
+    if errs:
+        raise gate.StaleConstraints(errs)
+    if lock_refs:
+        locks.apply_locks(scratch, lock_refs)
+    b = pn.LoadBoard(str(scratch))
+    if not locks.locked_refs(b):
+        prop = locks.propose_locks(b, c)
+        raise Exit(3, "no footprint is locked, so nothing anchors the placement.\n"
+                      "Proposed locks: %s\nRe-run with --lock \"%s\" (or lock parts in KiCad) after the user agrees."
+                      % (", ".join(prop) or "(none found: choose the parts whose position is fixed)", ",".join(prop)))
+
+    before = {f.GetReference(): _pose(f) for f in b.GetFootprints()}
+    strip.strip_copper(b)
+    apply_sides(b, c)
+    final, plans, block_of = arrange(b, c, scratch, seed)
+    apply_poses(b, final)
+    _save(b, scratch)
+
+    results = gate.run_gate(scratch, c, [], "placement")
+    after = {f.GetReference(): (_pose(f), f.IsLocked()) for f in pn.LoadBoard(str(scratch)).GetFootprints()}
+    moved = sum(1 for r, (p, lk) in after.items() if not lk and any(abs(a - b_) > 1e-4 for a, b_ in zip(p, before[r])))
+    locked = sum(1 for _p, lk in after.values() if lk)
+    unassigned = sum(1 for r in after if r not in block_of)
+    (work / "placement.md").write_text(report_md(board.name, cfile, scratch, c, results, block_of, moved, locked, unassigned, seed),
+                                       encoding="utf-8")
+    render_blocks.render(scratch, c, work / "top.png", "top")
+    render_blocks.render(scratch, c, work / "bottom.png", "bottom")
+    failed = [r for r in results if not r.passed]
+    for r in results:
+        print("%-12s %-4s value=%s limit=%s" % (r.name, "ok" if r.passed else "FAIL", gate._fmt(r.value), gate._fmt(r.limit)))
+    print("placed %d parts (%d locked); report: %s" % (moved, locked, work / "placement.md"))
+    return 1 if failed else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("board")
+    ap.add_argument("--constraints", required=True)
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--lock", default="", help="comma separated refs to lock on the scratch copy before placing")
+    a = ap.parse_args(argv)
+    refs = [r.strip() for r in a.lock.split(",") if r.strip()]
+    try:
+        return run(a.board, a.constraints, a.work, a.seed, refs)
+    except Exit as e:
+        print(str(e), file=sys.stderr)
+        return e.code
+    except gate.StaleConstraints as e:
+        print("constraints do not match the board (stale or invalid):", file=sys.stderr)
+        for m in e.errors:
+            print("  " + m, file=sys.stderr)
+        return 2
+    except Exception as e:  # noqa: BLE001
+        print("place error: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
