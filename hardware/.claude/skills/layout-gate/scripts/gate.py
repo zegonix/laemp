@@ -2,7 +2,7 @@
 
 Usage: gate.py <board> --constraints c.yaml [--waivers w.yaml] [--stage routed] [--json out.json] [--md out.md]
        [--no-drc]
-Exit 0 pass, 1 fail, 2 error."""
+Exit 0 pass, 1 fail, 2 error, 3 incomplete (only skipped checks, i.e. --no-drc, remain unpassed)."""
 import sys
 
 sys.dont_write_bytecode = True
@@ -38,15 +38,32 @@ def check_drc(board, waivers):
     return drc.absolute_gate(report, waivers)
 
 
+class StaleConstraints(Exception):
+    """constraints.yaml names parts or nets the board does not have (or is otherwise invalid)."""
+
+    def __init__(self, errors):
+        self.errors = list(errors)
+        super().__init__("constraints do not match the board (stale or invalid): " + "; ".join(self.errors))
+
+
+def is_skipped(r):
+    return "DRC skipped" in r.notes
+
+
 def run_gate(board, c, waivers, stage, skip_drc=False):
+    """Run every check of `stage`. Raises StaleConstraints before any check when the rules do not match the
+    board. A skipped DRC is returned as a failed (passed=False) result noted "DRC skipped"."""
     if stage not in CHECKS:
         raise ValueError("unknown stage %r (expected one of %s)" % (stage, sorted(CHECKS)))
     board = Path(board)
     g = gatectx.GateCtx(board)
+    errs = cons.validate(c, g.refs(), g.nets())
+    if errs:
+        raise StaleConstraints(errs)
     results = [chk(g, c) for chk in CHECKS[stage]]
     if stage in DRC_STAGES:
         if skip_drc:
-            results.append(CheckResult("drc", True, None, None, [], ["DRC skipped"]))
+            results.append(CheckResult("drc", False, None, None, [], ["DRC skipped"]))
         else:
             results.append(check_drc(board, waivers))
     return results
@@ -60,11 +77,13 @@ def _fmt(v):
 
 def render_md(board, stage, results, c):
     L = ["# Layout gate report", "", "- Board: `%s`" % board, "- Stage: %s" % stage, ""]
-    if any("DRC skipped" in r.notes for r in results):
-        L += ["**DRC skipped** (--no-drc): the result below does not include the DRC gate.", ""]
+    if any(is_skipped(r) for r in results):
+        L += ["**DRC skipped** (--no-drc): the gate is incomplete and is not passed.", ""]
+    if not results:
+        L += ["No checks registered for stage %s." % stage, ""]
     L += ["| check | value | limit | pass |", "|---|---|---|---|"]
     for r in results:
-        skipped = "DRC skipped" in r.notes
+        skipped = is_skipped(r)
         L.append("| %s | %s | %s | %s |" % (r.name, _fmt(r.value), _fmt(r.limit),
                                            "skipped" if skipped else ("yes" if r.passed else "NO")))
     L.append("")
@@ -72,7 +91,7 @@ def render_md(board, stage, results, c):
         if r.notes:
             L += ["Notes for %s:" % r.name] + ["- %s" % n for n in r.notes] + [""]
     for r in results:
-        if r.passed:
+        if r.passed or is_skipped(r):
             continue
         L += ["## %s: worst offenders (%d of %d)" % (r.name, min(10, len(r.offenders)), len(r.offenders)), ""]
         for o in r.offenders[:10]:
@@ -100,31 +119,38 @@ def main(argv=None):
         if not board.is_file():
             raise FileNotFoundError("board not found: %s" % board)
         c = cons.load_constraints(a.constraints)
-        g = gatectx.GateCtx(board)
-        errs = cons.validate(c, g.refs(), g.nets())
-        if errs:
-            print("constraints do not match the board (stale or invalid):", file=sys.stderr)
-            for e in errs:
-                print("  " + e, file=sys.stderr)
-            return 2
         waivers = drc.load_waivers(a.waivers) if a.waivers else []
         results = run_gate(board, c, waivers, a.stage, skip_drc=a.no_drc)
+    except StaleConstraints as e:
+        print("constraints do not match the board (stale or invalid):", file=sys.stderr)
+        for m in e.errors:
+            print("  " + m, file=sys.stderr)
+        return 2
     except Exception as e:  # noqa: BLE001
         print("gate error: %s" % e, file=sys.stderr)
         return 2
     passed = all(r.passed for r in results)
+    skipped = [r.name for r in results if is_skipped(r)]
+    failed_real = [r for r in results if not r.passed and not is_skipped(r)]
+    if not results:
+        print("no checks registered for stage %s" % a.stage)
     for r in results:
-        print("%-12s %-7s value=%s limit=%s" % (r.name, "ok" if r.passed else "FAIL", _fmt(r.value), _fmt(r.limit)))
-    if a.no_drc and a.stage in DRC_STAGES:
-        print("DRC skipped")
+        print("%-12s %-7s value=%s limit=%s" % (r.name, "skipped" if is_skipped(r) else ("ok" if r.passed else "FAIL"),
+                                                _fmt(r.value), _fmt(r.limit)))
+    if skipped:
+        print("DRC skipped: gate incomplete")
     if a.json:
         Path(a.json).write_text(json.dumps({"board": str(board), "stage": a.stage, "passed": passed,
-                                            "tbd_currents": c.tbd, "checks": [r.to_dict() for r in results]},
+                                            "skipped": skipped, "tbd_currents": c.tbd, "checks": [r.to_dict() for r in results]},
                                            indent=1), encoding="utf-8")
     if a.md:
         Path(a.md).write_text(render_md(board, a.stage, results, c), encoding="utf-8")
-    return 0 if passed else 1
+    if failed_real:
+        return 1
+    return 3 if skipped else 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
+

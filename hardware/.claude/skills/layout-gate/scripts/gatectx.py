@@ -1,4 +1,6 @@
 ﻿"""Gate context: one loaded board plus lookups shared by all checks."""
+import fnmatch
+import json
 import sys
 from pathlib import Path
 
@@ -21,6 +23,7 @@ class GateCtx:
         self.board = self.rc.b
         self._audit = None
         self._chains = None
+        self._ncmap = None
 
     # ---- lookups -----------------------------------------------------------------------------
     def refs(self):
@@ -42,6 +45,29 @@ class GateCtx:
 
     def tracks_of_net(self, net):
         return [t for t in self.rc.tracks() if t.GetNetname() == net]
+
+    def netclass_of(self, net):
+        """Net class name of a net from the .kicad_pro (explicit assignment, then pattern, else Default).
+        Needed because LoadBoard under -I does not apply project net classes."""
+        if self._ncmap is None:
+            self._ncmap = ({}, [])
+            pro = self.path.with_suffix(".kicad_pro")
+            if pro.is_file():
+                ns = json.loads(pro.read_text(encoding="utf-8")).get("net_settings", {})
+                for k, v in (ns.get("netclass_assignments") or {}).items():
+                    self._ncmap[0][k] = v[0] if isinstance(v, list) and v else v
+                self._ncmap[1].extend((p["pattern"], p["netclass"]) for p in ns.get("netclass_patterns") or [])
+        exact, pats = self._ncmap
+        if net in exact:
+            return exact[net]
+        for pat, cls in pats:
+            if fnmatch.fnmatchcase(net, pat):
+                return cls
+        return "Default"
+
+    def class_width(self, net):
+        cl = self.rc.classes.get(self.netclass_of(net), self.rc.classes["Default"])
+        return float(cl.get("track_width") or 0.2)
 
     def layer_id(self, name):
         """Layer id, or -1 when the board has no such (enabled) layer."""

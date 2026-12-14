@@ -1,4 +1,5 @@
 ﻿import _paths  # noqa: F401
+import json
 import sys
 import tempfile
 import unittest
@@ -31,6 +32,23 @@ class RoutingLayerTests(unittest.TestCase):
         testing.add_track(board, "GND", [(10, 10), (20, 10)], 0.3, layer="F.Cu")
         g = gatectx.GateCtx(board)
         self.assertTrue(layers.check_layers(g, _fx.cons(layers=[_fx.layer_rule("In1.Cu")])).passed)
+
+    def test_forbidden_netclass_on_layer(self):
+        board = self.mk(4)
+        pro = json.loads(board.with_suffix(".kicad_pro").read_text())   # VOUT -> class Power (from the fixture)
+        self.assertTrue(any(p["pattern"] == "VOUT" and p["netclass"] == "Power"
+                            for p in pro["net_settings"]["netclass_patterns"]))
+        testing.add_track(board, "VOUT", [(10, 10), (20, 10)], 0.5, layer="In2.Cu")
+        rule = _fx.cons(layers=[_fx.layer_rule("In2.Cu", no_tracks=False, forbidden=["Power"])])
+        r = layers.check_layers(gatectx.GateCtx(board), rule)
+        self.assertFalse(r.passed)
+        self.assertEqual(r.offenders[0].what, "VOUT")
+
+    def test_default_class_track_allowed_on_layer(self):
+        board = self.mk(4)
+        testing.add_track(board, "SIG_A", [(10, 10), (20, 10)], 0.2, layer="In2.Cu")
+        rule = _fx.cons(layers=[_fx.layer_rule("In2.Cu", no_tracks=False, forbidden=["Power"])])
+        self.assertTrue(layers.check_layers(gatectx.GateCtx(board), rule).passed)
 
     def test_two_layer_board_has_no_plane_layer(self):   # Review Focus 3
         board = self.mk(2)
@@ -66,3 +84,4 @@ class RoutingLayerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

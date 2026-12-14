@@ -48,11 +48,37 @@ class CliTests(unittest.TestCase):
         self.assertIn("## TBD currents", text)
         self.assertIn("SIG_A", text)
         self.assertFalse(json.loads(js.read_text())["passed"])
+        self.assertEqual(json.loads(js.read_text())["skipped"], ["drc"])
         self.assertEqual(safewrite.file_hash(self.board), before)   # gate never writes the board
 
     def test_cli_pass_exit_0_on_placement_stage(self):
         rc = quiet_main([str(self.board), "--constraints", str(self.cfile), "--stage", "placement"])
         self.assertEqual(rc, 0)
+
+    def test_cli_no_drc_clean_board_exits_3_not_pass(self):
+        constraints.save_constraints(_fx.cons([_fx.net_rule("VOUT", 0.36, 0.3)]), self.cfile)
+        js = self.tmp / "r.json"
+        rc = quiet_main([str(self.board), "--constraints", str(self.cfile), "--no-drc", "--json", str(js),
+                         "--md", str(self.md)])
+        self.assertEqual(rc, 3)
+        data = json.loads(js.read_text())
+        self.assertFalse(data["passed"])
+        self.assertEqual(data["skipped"], ["drc"])
+        self.assertIn("| drc | - | - | skipped |", self.md.read_text())
+
+    def test_run_gate_stale_part_ref_raises(self):
+        c = _fx.cons()
+        c.fixed = ["U99"]
+        with self.assertRaises(gate.StaleConstraints) as cm:
+            gate.run_gate(self.board, c, [], "placement")
+        self.assertTrue(any("U99" in e for e in cm.exception.errors))
+
+    def test_placement_stage_has_no_checks_yet(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gate.main([str(self.board), "--constraints", str(self.cfile), "--stage", "placement"])
+        self.assertEqual(rc, 0)
+        self.assertIn("no checks registered for stage placement", buf.getvalue())
 
     def test_cli_stale_constraints_exit_2(self):
         c = _fx.cons([_fx.net_rule("NO_SUCH_NET", 1.0, 0.5)])
@@ -83,4 +109,5 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 

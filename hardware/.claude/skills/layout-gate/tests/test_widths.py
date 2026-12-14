@@ -45,8 +45,14 @@ class WidthTests(unittest.TestCase):
         c = _fx.cons([_fx.net_rule("VOUT", None, 0.5)])
         r = widths.check_min_width(g, c)
         self.assertTrue(any("TBD" in n for n in r.notes))
-        cw = g.rc.class_width(g.tracks_of_net("VOUT")[0])
+        cw = g.class_width("VOUT")
+        self.assertEqual(g.netclass_of("VOUT"), "Power")
+        self.assertAlmostEqual(cw, 0.5)
         self.assertEqual(r.passed, 0.4 >= cw - 1e-3)   # class width, not the rule's 0.5, decides
+
+    def test_tbd_net_without_tracks_not_claimed_checked(self):
+        r = widths.check_min_width(gatectx.GateCtx(self.board), _fx.cons([_fx.net_rule("VOUT", None, 0.5)]))
+        self.assertTrue(any("no tracks, not checked" in n for n in r.notes))
 
     def test_mixed_width_zero_allowed_beyond_neck(self):
         a = _fx.pad_pos(self.board, "C2", "1")
@@ -73,3 +79,4 @@ class WidthTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

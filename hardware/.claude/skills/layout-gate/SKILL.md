@@ -16,12 +16,13 @@ $py = "C:\Program Files\KiCad\10.0\bin\python.exe"
     [--waivers <layout>\waivers.yaml] [--stage routed] [--json out.json] [--md out.md] [--no-drc]
 ```
 
-Exit 0 = all checks pass, 1 = a check failed, 2 = error (missing file, tool, or constraints naming a part or
-net the board does not have: regenerate constraints, the gate refuses stale rules).
+Exit 0 = every check ran and passed, 1 = a check failed, 2 = error (missing file, tool, or constraints naming a
+part or net the board does not have: regenerate constraints, the gate refuses stale rules; library callers get
+`gate.StaleConstraints`), 3 = incomplete (nothing failed, but a check was skipped by `--no-drc`).
 
 Stages: `routed` (default) runs every check below. `placement` runs the placement checks (none yet in this
-version). `--no-drc` skips only the slow kicad-cli DRC; the report then says "DRC skipped", so do not accept a
-board on a `--no-drc` run.
+version). `--no-drc` skips only the slow kicad-cli DRC for quick iteration; the report says "DRC skipped", JSON has
+`"skipped": ["drc"]` and `"passed": false`, and the exit code is never 0. Never accept a board on a `--no-drc` run.
 
 ## Checks (routed stage)
 
@@ -47,3 +48,4 @@ Waivers apply to the DRC check only, by type and count. A waiver larger than the
 ## Extending
 
 Checks are functions `(GateCtx, Constraints) -> CheckResult` registered in `gate.CHECKS[stage]`.
+

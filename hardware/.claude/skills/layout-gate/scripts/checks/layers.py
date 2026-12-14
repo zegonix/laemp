@@ -26,8 +26,9 @@ def check_layers(g, c):
                 continue
             if lr.no_tracks:
                 offenders.append(_off(t, "track on %s (no tracks allowed)" % lr.layer))
-            elif t.GetNetClassName() in (lr.forbidden_netclasses or []):
-                offenders.append(_off(t, "net class %s forbidden on %s" % (t.GetNetClassName(), lr.layer)))
+            elif g.netclass_of(t.GetNetname()) in (lr.forbidden_netclasses or []):
+                offenders.append(_off(t, "net class %s forbidden on %s"
+                                      % (g.netclass_of(t.GetNetname()), lr.layer)))
     for nr in c.nets:
         if not nr.layers_allowed:
             continue
