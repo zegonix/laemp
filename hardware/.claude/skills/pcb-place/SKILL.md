@@ -30,33 +30,44 @@ $py = "C:\Program Files\KiCad\10.0\bin\python.exe"     # or env PCBKIT_KICAD_PY
    each block around its anchor (blocks with a locked anchor first, around the real anchor pose), arrange the
    unpinned blocks, save, placement gate, renders, report.
 4. **STOP and show the user the checkpoint.** Present `<work>\placement.md` (gate table, loop areas against their
-   limits, keep-near and keep-apart results, total connection length, moved and locked counts) and both renders
+   limits, keep-near and keep-apart results with any "keep-near unmet" lines, total connection length, moved and
+   locked counts, the source board's sha256) and both renders
    `top.png` / `bottom.png` (courtyards by block colour, block ids, switching loops outlined red). **Wait for the
    user to accept, ask for changes, or name extra locks. Do not start routing before that.** For changes: edit the
    constraints or locks, rerun (a different `--seed` gives another arrangement).
-5. **Accepted:** hand `<work>\proj\<name>.kicad_pcb` to `pcb-route` (or, if the user wants the placement in the
-   project: backup, hash check, KiCad closed, then copy; the same apply rules as `kicad-route-cleanup`).
+5. **Accepted:** hand `<work>\proj\<name>.kicad_pcb` to `pcb-route` (it carries `<work>\source.json` forward), or,
+   if the user wants the placement in the project: KiCad closed, then `safewrite.apply_candidate` with the sha256
+   from `<work>\source.json` (taken before the scratch copy, so a project edited since then is refused); the same
+   apply rules as `kicad-route-cleanup`.
 
 ## Options and exit codes
 
 | Option | Meaning |
 |---|---|
 | `--constraints` | `constraints.yaml` of the board (required) |
-| `--work DIR` | output folder: `proj/<name>.kicad_pcb`, `placement.md`, `top.png`, `bottom.png` (required) |
+| `--work DIR` | output folder: `proj/<name>.kicad_pcb`, `placement.md`, `top.png`, `bottom.png`, `source.json` (project board path + sha256) (required) |
 | `--seed N` | annealing seed (default 1); the same seed gives the same result |
 | `--lock "J1,J2"` | lock these refs on the scratch copy before placing |
 
 Exit **0** placed and the placement gate passed. **1** the placement gate failed (loop area, keep-near/apart,
-courtyard overlap); all outputs are still written, read `placement.md`. **2** error, or the constraints name a part or
-net the board does not have (stale: regenerate them). **3** no footprint is locked and `--lock` was not given; the
-message lists the proposed locks. **4** a block does not fit inside the outline (names the block), or a block cannot be
-placed in itself (names the block and part); free space, enlarge the board or loosen the rule.
+courtyard overlap, courtyard outside the outline); all outputs are still written, read `placement.md`. A keep-near
+the placer could not meet does not stop the run: the part goes to the best spot found, `placement.md` lists
+"keep-near unmet: <ref> → <to_ref>.<pad> <d> mm > <max> mm" and the gate's proximity check fails. **2** error, or the
+constraints name a part, net or pad the board does not have (stale: regenerate them). **3** no footprint is locked and
+`--lock` was not given; the message lists the proposed locks. **4** a block does not fit inside the outline (names the
+block), or a part has no room inside its block (names the block and part); free space, enlarge the board or loosen
+the rule.
 
 ## How it decides
 
 - **Inside a block** (`intra.py`): anchor first, then the parts of each switching loop in loop order (minimising the
-  pad-centre polygon area), then keep-near parts (decoupling, feedback), then the rest by shortest connection length.
-  Grid 0.25 mm, rotations 0/90/180/270, courtyards never overlap, 1.0 mm block margin.
+  pad-centre polygon area, a figure-eight counted as the sum of its lobes, the same measure as the gate), then
+  keep-near parts (decoupling, feedback), then the rest by shortest connection length. Grid 0.25 mm, rotations
+  0/90/180/270, courtyards never overlap, 1.0 mm block margin. Members of a pinned block stay inside the outline
+  deflated by the copper-to-edge clearance.
+- **Sides.** Courtyards collide only with courtyards on the same side; a part with a plated through-hole pad occupies
+  both sides. A block occupies the sides of its members, so a bottom-side block can sit under a top-side part.
+- **Keepouts.** Rule areas that forbid footprints, pads or tracks on F.Cu / B.Cu are obstacles on that side.
 - **Between blocks** (`inter.py`): simulated annealing (20 000 steps, 0.5 mm grid, seeded). Hard limits: inside the
   outline deflated by the copper-to-edge clearance, no overlap with obstacles or other blocks. Cost: shared nets
   between blocks times centre distance (power-rail nets x2, GND once per pair), 50 x keep-apart shortfall, 2 per

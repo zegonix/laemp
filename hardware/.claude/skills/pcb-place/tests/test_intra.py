@@ -101,10 +101,53 @@ class IntraTest(unittest.TestCase):
                 r = geom.local_model(fps[ref], rot)[0].moved(x, y)
                 self.assertFalse(geom.overlaps(r, orect), ref)
 
-    def test_keep_near_unmet_names_part(self):
+    def test_keep_near_unmet_is_recorded_not_raised(self):              # final review I8
         impossible = [KeepNear("C3", "U1", "5", 0.1, SRC)]
-        with self.assertRaisesRegex(intra.PlacementError, "keep-near unmet: C3 in block U1"):
-            intra.place_block(self.b, u1_block(), [u1_loop()], impossible, None, [])
+        poses = intra.place_block(self.b, u1_block(), [u1_loop()], impossible, None, [])
+        self.assertEqual(set(poses), set(u1_block().members))              # every part placed anyway
+        self.assertEqual(len(poses.unmet), 1)
+        ref, to_ref, pad, d, mx = poses.unmet[0]
+        self.assertEqual((ref, to_ref, pad, mx), ("C3", "U1", "5", 0.1))
+        self.assertGreater(d, 0.1)
+        self.assertEqual(self.poses.unmet, [])
+
+    def test_loop_area_counts_both_lobes_of_a_figure_eight(self):        # final review I1
+        eight = [(0, 0), (2, 2), (2, 0), (0, 2)]                           # two 1 mm2 triangles, signed sum 0
+        self.assertAlmostEqual(abs(testing.shoelace(eight)), 0.0, places=6)
+        self.assertAlmostEqual(intra._area(eight), 2.0, places=3)
+        self.assertAlmostEqual(intra._area([(0, 0), (4, 0), (4, 3)]), 6.0, places=3)
+
+    def test_wall_on_the_other_side_does_not_block(self):              # final review I6
+        wall = pn.SHAPE_POLY_SET()
+        ol = pn.SHAPE_LINE_CHAIN()
+        for x, y in ((-30, -30), (30, -30), (30, 30), (-30, 30)):
+            ol.Append(testing._vec(x, y))
+        ol.SetClosed(True)
+        wall.AddOutline(ol)
+        poses = intra.place_block(self.b, u1_block(), [u1_loop()], NEAR, (0.0, 0.0, 0.0),
+                                  [(wall, frozenset(("B",)))])            # the boost parts are all on F
+        self.assertEqual(set(poses), set(u1_block().members))
+        with self.assertRaisesRegex(intra.PlacementError, "no room"):
+            intra.place_block(self.b, u1_block(), [u1_loop()], NEAR, (0.0, 0.0, 0.0), [(wall, frozenset(("F",)))])
+
+    def test_pinned_block_stays_inside_the_area(self):                 # final review I7
+        b = pn.LoadBoard(str(self.path))
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        x0 = 30.0 - 3.2                         # the anchor's left courtyard edge on the area's left edge
+        area = pn.SHAPE_POLY_SET()
+        ol = pn.SHAPE_LINE_CHAIN()
+        for x, y in ((x0, 10), (60, 10), (60, 50), (x0, 50)):
+            ol.Append(testing._vec(x, y))
+        ol.SetClosed(True)
+        area.AddOutline(ol)
+        near = [KeepNear("C3", "U1", "5", 2.0, SRC), KeepNear("R1", "U1", "1", 2.0, SRC)]
+        free = intra.place_block(b, u1_block(), [u1_loop()], near, (30.0, 30.0, 0.0), [])
+        lefts = {r: geom.local_model(fps[r], rot)[0].moved(x, y).x0 for r, (x, y, rot) in free.items() if r != "U1"}
+        self.assertLess(min(lefts.values()), x0)                           # without the area some part pokes out
+        poses = intra.place_block(b, u1_block(), [u1_loop()], near, (30.0, 30.0, 0.0), [], area)
+        for r, (x, y, rot) in poses.items():
+            if r != "U1":
+                self.assertGreaterEqual(geom.local_model(fps[r], rot)[0].moved(x, y).x0, x0 - 1e-6, r)
 
     def test_no_room_names_part(self):
         wall = pn.SHAPE_POLY_SET()

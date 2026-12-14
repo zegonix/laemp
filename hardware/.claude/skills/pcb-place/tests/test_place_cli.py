@@ -1,6 +1,7 @@
 import _paths  # noqa: F401
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -148,15 +149,90 @@ class PlaceCliTest(unittest.TestCase):
         self.assertNotIn("cannot be placed", out)
         self.assertFalse((self.tmp / "tiny-work" / "placement.md").exists())
 
-    def test_cli_placement_error_exits_4_naming_block(self):
+    def test_cli_unmet_keep_near_exits_1_with_outputs(self):             # final review I8
         c = boost_constraints()
         c.keep_near = [KeepNear("C3", "U1", "5", 0.1, SRC)]                # impossible: tighter than any courtyard
         cons.save_constraints(c, self.cfile)
         rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("cannot be placed", out)
+        self.assertIn("keep-near unmet: C3 -> U1.5", out)
+        for f in ("placement.md", "top.png", "bottom.png"):
+            self.assertTrue((self.work / f).exists(), f)
+        md = (self.work / "placement.md").read_text(encoding="utf-8")
+        self.assertRegex(md, "keep-near unmet: C3 → U1\\.5 [0-9.]+ mm > 0\\.1 mm")
+        self.assertRegex(md, r"\| proximity \| .* \| NO \|")
+
+    def test_cli_no_room_in_pinned_block_exits_4(self):
+        board = testing.make_board(self.tmp / "corner", (6.0, 6.0))       # no room for L1 beside the locked U1
+        testing.add_fp(board, "U1", "Package_TO_SOT_SMD", "SOT-23-6", (3, 3), nets={"1": "SW", "2": "GND"},
+                       locked=True)
+        testing.add_fp(board, "L1", "Inductor_SMD", "L_1210_3225Metric", (3, 3), nets={"2": "SW"})
+        c = cons.Constraints(board="proj.kicad_pcb", flow=["U1"],
+                             blocks=[Block("U1", "boost", "U1", ["U1", "L1"], None, SRC)])
+        cf = self.tmp / "corner.yaml"
+        cons.save_constraints(c, cf)
+        rc, out = run_place(board, cf, self.tmp / "corner-work")
         self.assertEqual(rc, 4, out)
-        self.assertIn("block U1 cannot be placed", out)
-        self.assertIn("keep-near unmet: C3", out)
-        self.assertNotIn("does not fit", out)
+        self.assertIn("block U1 cannot be placed: no room for L1", out)
+
+    def test_cli_records_source_hash(self):                               # final review I5
+        before = safewrite.file_hash(self.board)
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertEqual(rc, 0, out)
+        src = json.loads((self.work / "source.json").read_text(encoding="utf-8"))
+        self.assertEqual(src, {"board": str(Path(self.board).resolve()), "sha256": before})
+        self.assertIn(before, (self.work / "placement.md").read_text(encoding="utf-8"))
+
+    def test_cli_bottom_block_goes_under_a_top_part(self):               # final review I6
+        board = testing.make_board(self.tmp / "sides", (16.0, 16.0))
+        testing.add_fp(board, "U9", "Package_QFP", "LQFP-64_10x10mm_P0.5mm", (8, 8), locked=True)   # top side
+        testing.add_fp(board, "U2", "Package_SO", "SOIC-8_3.9x4.9mm_P1.27mm", (3, 3), side="B",
+                       nets={"1": "A", "2": "B"})
+        testing.add_fp(board, "R1", "Resistor_SMD", "R_0603_1608Metric", (13, 13), side="B", nets={"1": "A"})
+        c = cons.Constraints(board="proj.kicad_pcb", flow=["U2"],
+                             blocks=[Block("U2", "ic", "U2", ["U2", "R1"], "B", SRC)])
+        cf = self.tmp / "sides.yaml"
+        cons.save_constraints(c, cf)
+        rc, out = run_place(board, cf, self.tmp / "sides-work")
+        self.assertEqual(rc, 0, out)
+        b = pn.LoadBoard(str(self.tmp / "sides-work" / "proj" / "proj.kicad_pcb"))
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        self.assertTrue(fps["U2"].IsFlipped() and fps["R1"].IsFlipped())
+        self.assertTrue(geom.overlaps(geom.courtyard_rect(fps["U2"]), geom.courtyard_rect(fps["U9"])))
+
+    def test_cli_keepout_rule_area_is_an_obstacle(self):                 # final review minor (spec 2.1)
+        # run 1 finds where the U1 block lands; the keepout then covers that spot
+        rc0, out0 = run_place(self.board, self.cfile, self.tmp / "probe")
+        self.assertEqual(rc0, 0, out0)
+        probe = {f.GetReference(): f for f in pn.LoadBoard(str(self.tmp / "probe" / "proj" / "proj.kicad_pcb"))
+                 .GetFootprints()}
+        spot = geom.courtyard_rect(probe["U1"])
+        for r in ("L1", "D1", "C2"):
+            spot = spot.union(geom.courtyard_rect(probe[r]))
+        rect = (spot.x0, spot.y0, spot.x1, spot.y1)
+
+        def go(b):
+            z = pn.ZONE(b)
+            ls = pn.LSET()
+            ls.AddLayer(pn.F_Cu)
+            ls.AddLayer(pn.B_Cu)
+            z.SetLayerSet(ls)
+            ol = pn.SHAPE_LINE_CHAIN()
+            for x, y in ((rect[0], rect[1]), (rect[2], rect[1]), (rect[2], rect[3]), (rect[0], rect[3])):
+                ol.Append(testing._vec(x, y))
+            ol.SetClosed(True)
+            z.Outline().AddOutline(ol)
+            z.SetIsRuleArea(True)
+            z.SetDoNotAllowFootprints(True)
+            b.Add(z)
+        testing._edit(self.board, go)
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertIn(rc, (0, 1), out)
+        b = pn.LoadBoard(str(self.work / "proj" / "proj.kicad_pcb"))
+        keep = geom.Rect(*rect)
+        for f in b.GetFootprints():
+            self.assertFalse(geom.overlaps(geom.courtyard_rect(f), keep), f.GetReference())
 
     def test_cli_part_in_two_blocks_exits_2(self):
         c = boost_constraints()

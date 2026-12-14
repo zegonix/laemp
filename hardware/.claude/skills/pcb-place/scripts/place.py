@@ -1,9 +1,11 @@
 """pcb-place CLI: place all parts of a KiCad board from scratch, grouped by function block.
 
 Usage: place.py <board> --constraints c.yaml --work DIR [--seed 1] [--lock "J1,J2,..."]
-Works on a scratch copy: DIR/proj/<name>.kicad_pcb (placed), DIR/placement.md, DIR/top.png, DIR/bottom.png.
-The project board is never written. Exit 0 placed and gate passed, 1 placement gate failed (outputs still written),
-2 error or stale constraints, 3 no locked footprint, 4 a block does not fit (or cannot be placed in itself)."""
+Works on a scratch copy: DIR/proj/<name>.kicad_pcb (placed), DIR/placement.md, DIR/top.png, DIR/bottom.png,
+DIR/source.json (the project board's path and its sha256 taken before the copy, for apply_candidate).
+The project board is never written. Exit 0 placed and gate passed, 1 placement gate failed (outputs still written;
+an unmet keep-near lands here), 2 error or stale constraints, 3 no locked footprint, 4 a block does not fit (no room
+on the board, or no room for a part inside its block)."""
 import sys
 
 sys.dont_write_bytecode = True
@@ -81,6 +83,25 @@ def _is_gnd(net):
     return "GND" in net.upper()
 
 
+def _tagged_courtyard(fp):
+    return (geom.courtyard(fp), geom.fp_sides(fp))
+
+
+def keepout_obstacles(board):
+    """Rule areas that forbid footprints, pads or tracks on an outer copper layer: (outline, sides) obstacles."""
+    out = []
+    for z in board.Zones():
+        if not z.GetIsRuleArea():
+            continue
+        if not (z.GetDoNotAllowFootprints() or z.GetDoNotAllowPads() or z.GetDoNotAllowTracks()):
+            continue
+        layers = z.GetLayerSet()
+        sides = frozenset(s for s, lay in (("F", pn.F_Cu), ("B", pn.B_Cu)) if layers.Contains(lay))
+        if sides:
+            out.append((pn.SHAPE_POLY_SET(z.Outline()), sides))
+    return out
+
+
 def block_nets(c, fps, block_of):
     """Weighted connection counts between blocks: {(a, b): n}, a < b.
     Every net shared by two blocks (pads of their members) counts 1, x2 for the nets named in the constraints'
@@ -152,7 +173,7 @@ class Plan:
 
 def arrange(board, c, scratch, seed):
     """Run intra and inter placement on the in-memory `board`. Returns (final poses {ref: (x, y, rot)}, plans, block_of,
-    ids of the keep-near rules enforced by intra)."""
+    ids of the keep-near rules enforced by intra, unmet keep-near [(ref, to_ref, pad, d, max)])."""
     seen = {}
     for blk in c.blocks:
         for r in dict.fromkeys([blk.anchor] + list(blk.members)):
@@ -170,33 +191,39 @@ def arrange(board, c, scratch, seed):
         free = [m for m in dict.fromkeys(blk.members) if m != blk.anchor and not fps[m].IsLocked()]
         plans.append(Plan(blk, replace(blk, members=[blk.anchor] + free), fps[blk.anchor].IsLocked()))
 
-    # parts this run does not place (locked, or in no block) stay where they are: obstacles for everything else
+    # parts this run does not place (locked, or in no block) stay where they are: obstacles for everything else, on
+    # the side(s) they occupy (THT parts on both); rule-area keepouts too
     locked_fps = [f for f in board.GetFootprints() if f.IsLocked() or f.GetReference() not in block_of]
+    keepouts = keepout_obstacles(board)
+    area = board_area(board, scratch)
     enforced = set()                       # id() of the keep-near rules handed to intra
-    placed_rects = []                    # courtyards of already placed members of pinned blocks
+    unmet = []
+    placed_rects = []                    # (courtyard, sides) of already placed members of pinned blocks
     for pl in sorted(plans, key=lambda p: not p.pinned):
         blk, eff = pl.blk, pl.eff
         members = set(eff.members)
         loops = [lp for lp in c.loops if lp.block == blk.id]
+        sides = frozenset().union(*(geom.fp_sides(fps[r]) for r in members))
         try:
             if pl.pinned:
                 # target in the block or locked (ruling R10); a locked non-anchor member is an obstacle and a target (R11)
                 near = [k for k in c.keep_near if k.ref in members and (k.to_ref in members or fps[k.to_ref].IsLocked())]
                 enforced.update(id(k) for k in near)
-                obstacles = [geom.courtyard(f) for f in locked_fps if f.GetReference() not in members]
-                obstacles += [_rect_poly(r) for r in placed_rects]
-                pl.poses = intra.place_block(board, eff, loops, near, _pose(fps[blk.anchor]), obstacles)
+                obstacles = [_tagged_courtyard(f) for f in locked_fps if f.GetReference() not in members]
+                obstacles += [(_rect_poly(r), s) for r, s in placed_rects] + keepouts
+                pl.poses = intra.place_block(board, eff, loops, near, _pose(fps[blk.anchor]), obstacles, area)
                 for ref, (x, y, rot) in pl.poses.items():
-                    placed_rects.append(geom.local_model(fps[ref], rot)[0].moved(x, y))
-                pl.geom = inter.BlockGeom(blk.id, intra.block_outline(board, pl.poses), True, (0.0, 0.0, 0.0))
+                    placed_rects.append((geom.local_model(fps[ref], rot)[0].moved(x, y), geom.fp_sides(fps[ref])))
+                pl.geom = inter.BlockGeom(blk.id, intra.block_outline(board, pl.poses), True, (0.0, 0.0, 0.0), sides)
             else:
                 # the block-local frame cannot honour a keep-near target outside the block, those are checked by the gate
                 near = [k for k in c.keep_near if k.ref in members and k.to_ref in members]
                 enforced.update(id(k) for k in near)
                 pl.poses = intra.place_block(board, eff, loops, near, None, [])
-                pl.geom = inter.BlockGeom(blk.id, intra.block_outline(board, pl.poses), False, (0.0, 0.0, 0.0))
+                pl.geom = inter.BlockGeom(blk.id, intra.block_outline(board, pl.poses), False, (0.0, 0.0, 0.0), sides)
         except intra.PlacementError as e:
             raise Exit(4, "block %s cannot be placed: %s" % (e.block or blk.id, e))
+        unmet += pl.poses.unmet
 
     ids = {pl.blk.id for pl in plans}
     apart = []
@@ -205,9 +232,9 @@ def arrange(board, c, scratch, seed):
         if a and b and a != b and a in ids and b in ids:
             apart.append(cons.KeepApart(a, b, max(0.0, k.min_mm - KEEP_APART_BLOCK_SLACK_MM), k.source))
     pinned_anchors = {pl.blk.anchor for pl in plans if pl.pinned}
-    obstacles = [geom.courtyard(f) for f in locked_fps if f.GetReference() not in pinned_anchors]
+    obstacles = [_tagged_courtyard(f) for f in locked_fps if f.GetReference() not in pinned_anchors] + keepouts
     try:
-        block_poses = inter.place_blocks([pl.geom for pl in plans], list(c.flow), board_area(board, scratch), obstacles,
+        block_poses = inter.place_blocks([pl.geom for pl in plans], list(c.flow), area, obstacles,
                                          apart, block_nets(c, fps, block_of), seed)
     except inter.NoFit as e:
         raise Exit(4, "block %s does not fit on the board (no room inside the outline for its rectangle)" % e.args[0])
@@ -221,7 +248,7 @@ def arrange(board, c, scratch, seed):
         for ref, (x, y, rot) in pl.poses.items():
             rx, ry = _rot_point(x, y, brot)
             final[ref] = (bx + rx, by + ry, rot + brot)
-    return final, plans, block_of, enforced
+    return final, plans, block_of, enforced, unmet
 
 
 def apply_poses(board, final):
@@ -257,12 +284,21 @@ def _mst_len(pts):
     return total
 
 
-def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved, locked, unassigned, seed):
+def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved, locked, unassigned, seed,
+              source=None, unmet=()):
     g = gatectx.GateCtx(scratch)
     L = ["# Placement report", "", "- Board: `%s`" % board_name, "- Constraints: `%s`" % cfile,
          "- Seed: %d" % seed,
          "- Parts: %d moved, %d locked (not moved), %d not in any block (left where they were)"
-         % (moved, locked, unassigned), ""]
+         % (moved, locked, unassigned)]
+    if source:
+        L.append("- Source board: `%s`, sha256 `%s` (taken before the scratch copy; pass it to apply_candidate)"
+                 % (source["board"], source["sha256"]))
+    L.append("")
+    if unmet:
+        L += ["## Keep-near unmet", ""]
+        L += ["- keep-near unmet: %s → %s.%s %.2f mm > %g mm" % u for u in unmet]
+        L.append("")
     L += ["## Placement gate", "", "| check | value | limit | pass |", "|---|---|---|---|"]
     for r in results:
         L.append("| %s | %s | %s | %s |" % (r.name, gate._fmt(r.value), gate._fmt(r.limit), "yes" if r.passed else "NO"))
@@ -281,7 +317,7 @@ def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved,
         if len(poly) < 3:
             L.append("| %s | %s | - | %g | not checked (<3 pads) |" % (lp.id, lp.block, lp.max_area_mm2))
             continue
-        a = abs(gate_loops._shoelace(poly))
+        a = gate_loops.polygon_area(poly)
         L.append("| %s | %s | %.2f | %g | %s |" % (lp.id, lp.block, a, lp.max_area_mm2, "yes" if a <= lp.max_area_mm2 else "NO"))
     if not c.loops:
         L.append("| (none) | | | | |")
@@ -340,12 +376,15 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     if not board.is_file():
         raise Exit(2, "board not found: %s" % board)
     c = cons.load_constraints(cfile)
+    source = {"board": str(board.resolve()), "sha256": safewrite.file_hash(board)}     # before anything is copied
     scratch = safewrite.scratch_copy(board, work)
     probe = pn.LoadBoard(str(scratch))
     errs = cons.validate(c, {f.GetReference() for f in probe.GetFootprints()},
-                         {n.GetNetname() for n in probe.GetNetInfo().NetsByNetcode().values() if n.GetNetname()})
+                         {n.GetNetname() for n in probe.GetNetInfo().NetsByNetcode().values() if n.GetNetname()},
+                         cons.pad_table(probe.GetFootprints()))
     if errs:
         raise gate.StaleConstraints(errs)
+    (work / "source.json").write_text(json.dumps(source, indent=2), encoding="utf-8")
     if lock_refs:
         locks.apply_locks(scratch, lock_refs)
     b = pn.LoadBoard(str(scratch))
@@ -358,7 +397,7 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     before = {f.GetReference(): _pose(f) for f in b.GetFootprints()}
     strip.strip_copper(b)
     apply_sides(b, c)
-    final, plans, block_of, enforced = arrange(b, c, scratch, seed)
+    final, plans, block_of, enforced, unmet = arrange(b, c, scratch, seed)
     apply_poses(b, final)
     _save(b, scratch)
 
@@ -367,8 +406,10 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     moved = sum(1 for r, (p, lk) in after.items() if not lk and any(abs(a - b_) > 1e-4 for a, b_ in zip(p, before[r])))
     locked = sum(1 for _p, lk in after.values() if lk)
     unassigned = sum(1 for r in after if r not in block_of)
-    (work / "placement.md").write_text(report_md(board.name, cfile, scratch, c, results, block_of, enforced, moved, locked, unassigned, seed),
-                                       encoding="utf-8")
+    (work / "placement.md").write_text(report_md(board.name, cfile, scratch, c, results, block_of, enforced, moved,
+                                                 locked, unassigned, seed, source, unmet), encoding="utf-8")
+    for u in unmet:
+        print("keep-near unmet: %s -> %s.%s %.2f mm > %g mm" % u)
     render_blocks.render(scratch, c, work / "top.png", "top")
     render_blocks.render(scratch, c, work / "bottom.png", "bottom")
     failed = [r for r in results if not r.passed]

@@ -126,6 +126,24 @@ class InterTest(unittest.TestCase):
             inter.place_blocks(crowd, [], rect_poly(0, 0, 20, 20), [], [], {})   # room for 4 of 5
         self.assertEqual(cm.exception.args[0], "B4")
 
+    def test_obstacles_and_blocks_collide_only_on_shared_sides(self):  # final review I6
+        cover = rect_poly(0, 0, 40, 30)                                  # a top-side part over the whole board
+        bottom = [BlockGeom("U1", geom.Rect(-5, -4, 5, 4), False, (0.0, 0.0, 0.0), frozenset(("B",)))]
+        poses = inter.place_blocks(bottom, ["U1"], AREA, [(cover, frozenset(("F",)))], [], {})
+        self.assertIn("U1", poses)
+        with self.assertRaises(inter.NoFit):
+            inter.place_blocks(bottom, ["U1"], AREA, [(cover, frozenset(("B",)))], [], {})
+        both = [BlockGeom("U1", geom.Rect(-5, -4, 5, 4), False, (0.0, 0.0, 0.0))]      # default: THT, both sides
+        with self.assertRaises(inter.NoFit):
+            inter.place_blocks(both, ["U1"], AREA, [(cover, frozenset(("F",)))], [], {})
+        # two big blocks on opposite sides share the area; on the same side they cannot both fit
+        big = [BlockGeom("A", geom.Rect(-15, -12, 15, 12), False, (0.0, 0.0, 0.0), frozenset(("F",))),
+               BlockGeom("B", geom.Rect(-15, -12, 15, 12), False, (0.0, 0.0, 0.0), frozenset(("B",)))]
+        self.assertEqual(set(inter.place_blocks(big, ["A", "B"], AREA, [], [], {})), {"A", "B"})
+        big[1].sides = frozenset(("F",))
+        with self.assertRaises(inter.NoFit):
+            inter.place_blocks(big, ["A", "B"], AREA, [], [], {})
+
     def test_only_pinned_blocks(self):
         g = [BlockGeom("P1", geom.Rect(0, 0, 5, 5), True, (0.0, 0.0, 0.0))]
         self.assertEqual(inter.place_blocks(g, ["P1"], AREA, [], [], {}), {})

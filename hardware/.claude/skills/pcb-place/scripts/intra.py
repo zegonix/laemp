@@ -8,6 +8,7 @@ import pcbnew as pn
 sys.dont_write_bytecode = True
 
 import geom  # noqa: E402
+from checks.loops import polygon_area  # noqa: E402  (layout-gate/scripts is on sys.path, ruling R1)
 
 GRID_MM = 0.25
 SEARCH_MM = 8.0
@@ -17,22 +18,29 @@ MARGIN_MM = 1.0
 
 
 class PlacementError(Exception):
-    """A block could not be placed. `block` is its id; `unmet` lists keep-near parts, `unplaced` parts with no room."""
+    """A block could not be placed (a part has no room). `block` is its id; `unplaced` lists the parts with no room."""
 
     def __init__(self, message, block=None, unmet=(), unplaced=()):
         super().__init__(message)
         self.block, self.unmet, self.unplaced = block, list(unmet), list(unplaced)
 
 
+class Poses(dict):
+    """{ref: (x, y, rotation)} plus `unmet`: [(ref, to_ref, to_pad, distance mm, max mm)] for keep-near rules the
+    best pose found could not meet (the part is placed anyway; the placement gate fails on it)."""
+
+    def __init__(self, *a, unmet=(), **kw):
+        super().__init__(*a, **kw)
+        self.unmet = list(unmet)
+
+
 def _area(pts):
-    n = len(pts)
-    if n < 3:
-        return 0.0
-    return abs(0.5 * sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n)))
+    """Loop area: the union of the polygon's lobes (a figure-eight counts both lobes, never their difference)."""
+    return polygon_area(pts) if len(pts) >= 3 else 0.0
 
 
 class _Placer:
-    def __init__(self, board, block, obstacles):
+    def __init__(self, board, block, obstacles, area=None):
         self.block = block
         self.fps = {f.GetReference(): f for f in board.GetFootprints()}
         self.members = [block.anchor] + [m for m in block.members if m != block.anchor]
@@ -43,9 +51,10 @@ class _Placer:
         self.poses = {}
         self.external = set()           # locked parts outside the block that keep-near rules point at
         self.pads = []                  # (ref, number, net, x, y) of placed parts
-        self.rects = []                 # courtyard rectangles of placed parts and obstacles
-        for o in obstacles:
-            self.rects.extend(geom.outline_rects(o))
+        self.rects = []                 # (courtyard rectangle, sides) of placed parts and obstacles
+        self.area = geom.Area(area) if area is not None else None
+        for o, sides in geom.tagged(obstacles):
+            self.rects.extend((r, sides) for r in geom.outline_rects(o))
         n = int(SEARCH_MM / GRID_MM)
         self.offsets = [(i * GRID_MM, j * GRID_MM) for i in range(-n, n + 1) for j in range(-n, n + 1)
                         if math.hypot(i * GRID_MM, j * GRID_MM) <= SEARCH_MM + 1e-9]
@@ -59,7 +68,7 @@ class _Placer:
     def commit(self, ref, x, y, rot):
         rect, pads = self.model(ref, rot)
         self.poses[ref] = (x, y, rot)
-        self.rects.append(rect.moved(x, y))
+        self.rects.append((rect.moved(x, y), geom.fp_sides(self.fps[ref])))
         self.pads.extend((ref, num, net, px + x, py + y) for num, net, px, py in pads)
 
     def add_external(self, ref):
@@ -69,7 +78,7 @@ class _Placer:
         x, y = pn.ToMM(pos.x), pn.ToMM(pos.y)
         rect, pads = self.model(ref, fp.GetOrientationDegrees())
         self.external.add(ref)
-        self.rects.append(rect.moved(x, y))
+        self.rects.append((rect.moved(x, y), geom.fp_sides(fp)))
         self.pads.extend((ref, num, net, px + x, py + y) for num, net, px, py in pads)
 
     def pad_xy(self, ref, num):
@@ -95,12 +104,16 @@ class _Placer:
         gx = round(center[0] / GRID_MM) * GRID_MM
         gy = round(center[1] / GRID_MM) * GRID_MM
         best = None
+        sides = geom.fp_sides(self.fps[ref])
+        rects = [o for o, s in self.rects if s & sides]        # only courtyards on a side this part occupies
         for rot in ROTATIONS:
             rect, pads = self.model(ref, rot)
             for ox, oy in self.offsets:
                 x, y = gx + ox, gy + oy
                 r = rect.moved(x, y)
-                if any(geom.overlaps(r, o) for o in self.rects):
+                if any(geom.overlaps(r, o) for o in rects):
+                    continue
+                if self.area is not None and not self.area.inside((r.x0, r.y0, r.x1, r.y1)):
                     continue
                 c = cost(pads, x, y)
                 if best is None or c < best[0] - 1e-9:
@@ -125,11 +138,13 @@ class _Placer:
         return (ax, ay)
 
 
-def place_block(board, block, loops, near, anchor_pose, obstacles):
-    """Place the members of `block`. Returns {ref: (x, y, rotation)}: board coordinates when `anchor_pose` is given,
-    else block-local with the anchor at the origin. Raises PlacementError when a part has no room or a
-    keep-near distance cannot be met ("keep-near unmet: <ref>")."""
-    p = _Placer(board, block, obstacles)
+def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
+    """Place the members of `block`. Returns Poses {ref: (x, y, rotation)}: board coordinates when `anchor_pose` is
+    given, else block-local with the anchor at the origin. Obstacles: SHAPE_POLY_SETs (both sides) or
+    (SHAPE_POLY_SET, sides) tuples; a part only collides with courtyards on a side it occupies. `area` (board
+    coordinates, with anchor_pose): candidates whose courtyard leaves it are rejected. Raises PlacementError only when
+    a part has no room; a keep-near distance the best pose cannot meet is recorded in Poses.unmet."""
+    p = _Placer(board, block, obstacles, area)
     p.commit(block.anchor, *(anchor_pose if anchor_pose is not None else (0.0, 0.0, 0.0)))
     members = set(p.members)
 
@@ -218,14 +233,15 @@ def place_block(board, block, loops, near, anchor_pose, obstacles):
     for ref, rules in by_ref.items():
         for k in rules:
             t = p.pad_xy(k.to_ref, k.to_pad)
+            if t is None:
+                continue
             tnet = next(net for r, n, net, _x, _y in p.pads if (r, n) == (k.to_ref, str(k.to_pad)))
             ds = [math.hypot(x - t[0], y - t[1]) for r, _n, net, x, y in p.pads if r == ref and net == tnet]
-            if not ds or min(ds) > k.max_mm + 1e-9:
-                unmet.append(ref)
-                break
-    if unmet:
-        raise PlacementError("keep-near unmet: %s in block %s" % (", ".join(unmet), block.id), block.id, unmet)
-    return dict(p.poses)
+            ds = ds or [math.hypot(x - t[0], y - t[1]) for r, _n, _net, x, y in p.pads if r == ref]
+            d = min(ds) if ds else float("inf")
+            if d > k.max_mm + 1e-9:
+                unmet.append((ref, k.to_ref, str(k.to_pad), d, k.max_mm))
+    return Poses(p.poses, unmet=unmet)
 
 
 def block_outline(board, poses):

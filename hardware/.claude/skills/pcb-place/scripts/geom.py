@@ -1,9 +1,12 @@
-﻿"""Courtyard geometry for placement: footprint courtyards, axis-aligned rectangles, per-rotation local models."""
+"""Courtyard geometry for placement: footprint courtyards, axis-aligned rectangles, per-rotation local models."""
+import math
 import sys
 
 sys.dont_write_bytecode = True
 
 from dataclasses import dataclass  # noqa: E402
+
+import numpy as np  # noqa: E402
 
 import pcbnew as pn  # noqa: E402
 
@@ -39,6 +42,72 @@ def overlaps(a, b):
     """True when two rectangles share area (touching edges do not overlap)."""
     eps = 1e-6
     return a.x0 < b.x1 - eps and b.x0 < a.x1 - eps and a.y0 < b.y1 - eps and b.y0 < a.y1 - eps
+
+
+BOTH = frozenset(("F", "B"))
+
+
+def is_tht(fp):
+    """True when the footprint has a plated through-hole pad: its body and leads occupy both board sides."""
+    return any(p.GetAttribute() == pn.PAD_ATTRIB_PTH for p in fp.Pads())
+
+
+def fp_sides(fp):
+    """Board sides the footprint occupies: {'F'} or {'B'} for SMD parts, both for THT parts."""
+    if is_tht(fp):
+        return BOTH
+    return frozenset(("B",)) if fp.IsFlipped() else frozenset(("F",))
+
+
+def tagged(obstacles):
+    """Obstacles as [(SHAPE_POLY_SET, sides)]: a plain SHAPE_POLY_SET blocks both sides."""
+    return [o if isinstance(o, tuple) else (o, BOTH) for o in obstacles]
+
+
+class Area:
+    """Containment test of a rectangle in a SHAPE_POLY_SET: bounding-box compare for a plain rectangle, else a
+    summed-area table of cells whose centre is outside the polygon (the fit test is off by up to one cell at the
+    outline). inside() takes an (x0, y0, x1, y1) tuple."""
+    MASK_GRID_MM = 0.5
+    EPS = 1e-6
+
+    def __init__(self, poly):
+        if poly.OutlineCount() == 0:
+            raise ValueError("board area has no outline")
+        bb = poly.BBox()
+        self.x0, self.y0 = pn.ToMM(bb.GetLeft()), pn.ToMM(bb.GetTop())
+        self.x1, self.y1 = pn.ToMM(bb.GetRight()), pn.ToMM(bb.GetBottom())
+        poly_area = pn.ToMM(pn.ToMM(poly.Area()))
+        self.simple = (poly.OutlineCount() == 1 and poly.HoleCount(0) == 0
+                       and abs(poly_area - (self.x1 - self.x0) * (self.y1 - self.y0)) < 1e-3)
+        if not self.simple:
+            g = self.MASK_GRID_MM
+            self.nx = max(1, int(math.ceil((self.x1 - self.x0) / g)))
+            self.ny = max(1, int(math.ceil((self.y1 - self.y0) / g)))
+            bad = np.zeros((self.ny + 1, self.nx + 1), dtype=np.int32)
+            cells = np.zeros((self.ny, self.nx), dtype=np.int32)
+            for j in range(self.ny):
+                for i in range(self.nx):
+                    p = pn.VECTOR2I(int(pn.FromMM(self.x0 + (i + 0.5) * g)), int(pn.FromMM(self.y0 + (j + 0.5) * g)))
+                    cells[j, i] = 0 if poly.Contains(p) else 1
+            bad[1:, 1:] = cells.cumsum(0).cumsum(1)
+            self.bad = bad.tolist()
+
+    def inside(self, r):
+        eps = self.EPS
+        if r[0] < self.x0 - eps or r[1] < self.y0 - eps or r[2] > self.x1 + eps or r[3] > self.y1 + eps:
+            return False
+        if self.simple:
+            return True
+        g = self.MASK_GRID_MM
+        i0 = max(0, int(math.floor((r[0] - self.x0) / g + eps)))
+        j0 = max(0, int(math.floor((r[1] - self.y0) / g + eps)))
+        i1 = min(self.nx, int(math.ceil((r[2] - self.x0) / g - eps)))
+        j1 = min(self.ny, int(math.ceil((r[3] - self.y0) / g - eps)))
+        if i1 <= i0 or j1 <= j0:
+            return True
+        b = self.bad
+        return b[j1][i1] - b[j0][i1] - b[j1][i0] + b[j0][i0] == 0
 
 
 def _box_rect(bb):

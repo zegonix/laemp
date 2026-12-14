@@ -10,8 +10,6 @@ sys.dont_write_bytecode = True
 
 from dataclasses import dataclass  # noqa: E402
 
-import numpy as np  # noqa: E402
-import pcbnew as pn  # noqa: E402
 
 import geom  # noqa: E402
 
@@ -23,7 +21,6 @@ MAX_SHIFT_MM = 5.0
 APART_WEIGHT = 50.0
 INVERSION_WEIGHT = 2.0
 ROTATIONS = (0, 90, 180, 270)
-MASK_GRID_MM = 0.5
 EPS = 1e-6
 
 
@@ -39,6 +36,7 @@ class BlockGeom:
     rect: geom.Rect
     pinned: bool = False
     pose: tuple = (0.0, 0.0, 0.0)
+    sides: frozenset = geom.BOTH        # board sides the block occupies (union of its members' sides)
 
 
 def rotate_rect(r, rot):
@@ -67,46 +65,7 @@ def _ov(a, b):
     return a[0] < b[2] - EPS and b[0] < a[2] - EPS and a[1] < b[3] - EPS and b[1] < a[3] - EPS
 
 
-class _Area:
-    """Containment test of a rectangle in a SHAPE_POLY_SET: bounding-box compare for a plain rectangle, else a
-    summed-area table of cells whose centre is outside the polygon (the fit test is off by up to one cell at the outline)."""
-
-    def __init__(self, poly):
-        if poly.OutlineCount() == 0:
-            raise ValueError("board area has no outline")
-        bb = poly.BBox()
-        self.x0, self.y0 = pn.ToMM(bb.GetLeft()), pn.ToMM(bb.GetTop())
-        self.x1, self.y1 = pn.ToMM(bb.GetRight()), pn.ToMM(bb.GetBottom())
-        poly_area = pn.ToMM(pn.ToMM(poly.Area()))
-        self.simple = (poly.OutlineCount() == 1 and poly.HoleCount(0) == 0
-                       and abs(poly_area - (self.x1 - self.x0) * (self.y1 - self.y0)) < 1e-3)
-        if not self.simple:
-            g = MASK_GRID_MM
-            self.nx = max(1, int(math.ceil((self.x1 - self.x0) / g)))
-            self.ny = max(1, int(math.ceil((self.y1 - self.y0) / g)))
-            bad = np.zeros((self.ny + 1, self.nx + 1), dtype=np.int32)
-            cells = np.zeros((self.ny, self.nx), dtype=np.int32)
-            for j in range(self.ny):
-                for i in range(self.nx):
-                    p = pn.VECTOR2I(int(pn.FromMM(self.x0 + (i + 0.5) * g)), int(pn.FromMM(self.y0 + (j + 0.5) * g)))
-                    cells[j, i] = 0 if poly.Contains(p) else 1
-            bad[1:, 1:] = cells.cumsum(0).cumsum(1)
-            self.bad = bad.tolist()
-
-    def inside(self, r):
-        if r[0] < self.x0 - EPS or r[1] < self.y0 - EPS or r[2] > self.x1 + EPS or r[3] > self.y1 + EPS:
-            return False
-        if self.simple:
-            return True
-        g = MASK_GRID_MM
-        i0 = max(0, int(math.floor((r[0] - self.x0) / g + EPS)))
-        j0 = max(0, int(math.floor((r[1] - self.y0) / g + EPS)))
-        i1 = min(self.nx, int(math.ceil((r[2] - self.x0) / g - EPS)))
-        j1 = min(self.ny, int(math.ceil((r[3] - self.y0) / g - EPS)))
-        if i1 <= i0 or j1 <= j0:
-            return True
-        b = self.bad
-        return b[j1][i1] - b[j0][i1] - b[j1][i0] + b[j0][i0] == 0
+_Area = geom.Area
 
 
 def _tup(r):
@@ -116,15 +75,18 @@ def _tup(r):
 def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1):
     """Arrange the unpinned blocks. `nets[(a, b)]` is the (already weighted) connection count between blocks a and b
     (either key order); `apart` rules name block ids and need `min_mm` edge-to-edge between the block rectangles.
+    Obstacles are SHAPE_POLY_SETs (both sides) or (SHAPE_POLY_SET, sides) tuples; a block collides only with blocks
+    and obstacles on a side it occupies (BlockGeom.sides; a block with a THT part occupies both).
     Returns {block id: (x, y, rotation)} for the unpinned blocks. Raises NoFit(block id) when a block has no legal
     place. Deterministic for a given seed."""
     ar = _Area(area)
-    fixed = [r for o in obstacles for r in (_tup(x) for x in geom.outline_rects(o))]
-    fixed += [_tup(b.rect) for b in blocks if b.pinned]
+    fixed = [(r, sides) for o, sides in geom.tagged(obstacles) for r in (_tup(x) for x in geom.outline_rects(o))]
+    fixed += [(_tup(b.rect), b.sides) for b in blocks if b.pinned]
     free = [b for b in blocks if not b.pinned]
     if not free:
         return {}
     idx = {b.id: i for i, b in enumerate(free)}
+    sides = [b.sides for b in free]
     rr = [{rot: _tup(rotate_rect(b.rect, rot)) for rot in ROTATIONS} for b in free]
     pinned_centre = {b.id: ((b.rect.x0 + b.rect.x1) / 2, (b.rect.y0 + b.rect.y1) / 2) for b in blocks if b.pinned}
     pairs = []
@@ -150,11 +112,12 @@ def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1):
         t = (r[0] + x, r[1] + y, r[2] + x, r[3] + y)
         if not ar.inside(t):
             return False
-        for f in fixed:
-            if _ov(t, f):
+        si = sides[i]
+        for f, fs in fixed:
+            if si & fs and _ov(t, f):
                 return False
         for j, s in enumerate(state):
-            if j != i and s is not None and _ov(t, placed(state, j)):
+            if j != i and s is not None and si & sides[j] and _ov(t, placed(state, j)):
                 return False
         return True
 
