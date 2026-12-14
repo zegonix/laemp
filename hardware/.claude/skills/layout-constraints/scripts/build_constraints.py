@@ -7,11 +7,13 @@ Run with KiCad's bundled Python (pcbnew). Exit 0 = valid file written, 1 = valid
 written), 2 = unreadable or malformed input file. Bad datasheet_rules.yaml entries are skipped and listed in the summary.
 """
 import argparse
+import copy
 import fnmatch
 import json
 import re
 import shutil
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -29,7 +31,7 @@ import rc_common  # noqa: E402
 import widths  # noqa: E402
 from blocks import find_blocks, natkey, rail_nets  # noqa: E402
 from flow import flow_order  # noqa: E402
-from pcbkit.constraints import Constraints, save_constraints, validate  # noqa: E402
+from pcbkit.constraints import Constraints, pad_table, save_constraints, validate  # noqa: E402
 
 OUTER_UM, INNER_UM = 35.0, 15.0
 
@@ -101,7 +103,9 @@ class BoardInfo:
         self.refs = {f.GetReference() for f in fps}
         self.locked = sorted((f.GetReference() for f in fps if f.IsLocked()), key=natkey)
         self.nets = {n.GetNetname() for n in b.GetNetInfo().NetsByNetcode().values() if n.GetNetname()}
-        self._pads = {f.GetReference(): {p.GetNumber() for p in f.Pads()} for f in fps}
+        self._pads = pad_table(fps)
+        self.padnet = {(f.GetReference(), str(p.GetNumber())): p.GetNetname() for f in fps for p in f.Pads()
+                       if p.GetNetname()}
         self.copper = [b.GetLayerName(i) for i in b.GetEnabledLayers().CuStack()]
         self.stack = board_stack(self.path, self.copper)
 
@@ -128,14 +132,60 @@ def netclass_widths(board_path, nets):
     return {n: float((classes.get(cls(n)) or classes["Default"]).get("track_width") or 0.2) for n in nets}
 
 
+# ---- analyzer JSON -> board names ---------------------------------------------------------------
+_NET_KEYS = ("input_rail", "output_rail", "sw_net", "fb_net", "rail", "net")
+
+
+def board_net_names(sch, padnet):
+    """{analyzer net name: board net name} by majority over the net's pins (ref, pin number) on the board. The analyzer
+    names unnamed nets '__unnamed_<n>' and drops sheet paths ('LED_RED+' where the board has '/power/LED_RED+')."""
+    out = {}
+    for name, data in (sch.get("nets") or {}).items():
+        votes = Counter()
+        for p in (data or {}).get("pins") or []:
+            ref = p.get("component") or p.get("reference") or p.get("ref")
+            n = padnet.get((ref, str(p.get("pin_number", ""))))
+            if n:
+                votes[n] += 1
+        if votes:
+            out[name] = votes.most_common(1)[0][0]
+    return out
+
+
+def normalize_sch(sch, padnet):
+    """A copy of the analyzer JSON with board net names everywhere a net is named (nets, regulator rails and switch
+    nodes, decoupling rails). Nets the board cannot place (no pin on a board pad) keep their name."""
+    sch = copy.deepcopy(sch)
+    tr = board_net_names(sch, padnet)
+    nets = {}
+    for name, data in (sch.get("nets") or {}).items():
+        new = tr.get(name, name)
+        if new in nets:                                     # two analyzer nets on one board net: merge the pins
+            nets[new] = dict(nets[new], pins=list(nets[new].get("pins") or []) + list((data or {}).get("pins") or []))
+        else:
+            nets[new] = data
+    sch["nets"] = nets
+    for f in sch.get("findings") or []:
+        if isinstance(f, dict):
+            for k in _NET_KEYS:
+                if isinstance(f.get(k), str) and f[k] in tr:
+                    f[k] = tr[f[k]]
+    return sch
+
+
 # ---- build ------------------------------------------------------------------------------------
 def build(board, sch, layout_dir):
     """(Constraints, info dict, errors). info feeds the printed summary."""
     layout_dir = Path(layout_dir)
     errors = []
     rules = board_rules.load(layout_dir / "board_rules.yaml")
+    sch = normalize_sch(sch, board.padnet)
     rails = rail_nets(sch)
-    blocks = find_blocks(sch, board.refs, rails)
+    kinds = rules["kinds"]
+    errors += ["board_rules kinds: block '%s' kind must be one of %s, got %r" % (k, ", ".join(board_rules.KINDS), v)
+               for k, v in kinds.items() if v not in board_rules.KINDS]
+    blocks = find_blocks(sch, board.refs, rails, kinds={k: v for k, v in kinds.items() if v in board_rules.KINDS})
+    errors += ["board_rules kinds: unknown block '%s'" % k for k in kinds if k not in {b.id for b in blocks}]
     for b in blocks:
         if b.id in rules["sides"]:
             b.side = rules["sides"][b.id]
@@ -158,6 +208,15 @@ def build(board, sch, layout_dir):
 
     flow = flow_order(blocks, sch)
     loops = loops_mod.find_loops(blocks, sch)
+    user_loops = rules["loops"]
+    errors += ["board_rules loop %s: unknown block '%s'" % (lp.id, lp.block) for lp in user_loops
+               if lp.block not in block_ids]
+    ids = [lp.id for lp in user_loops]
+    errors += ["board_rules loops: id '%s' used twice" % i for i in sorted({i for i in ids if ids.count(i) > 1})]
+    user_blocks = {lp.block for lp in user_loops}
+    loops = [lp for lp in loops if lp.block not in user_blocks] + list(user_loops)   # the user's loop wins
+    not_switching = {k for k, v in kinds.items() if v not in ("buck", "boost")}
+    unknown = loops_mod.loops_unknown(blocks, loops, sch, not_switching)
     near, apart = proximity.rules(blocks, loops, sch, sensitive=rules["sensitive"])
 
     currents = dict(rules["currents"])
@@ -169,11 +228,11 @@ def build(board, sch, layout_dir):
 
     c = Constraints(board=board.path.name, flow=flow, blocks=blocks, loops=loops, nets=net_rules,
                     keep_near=near, keep_apart=apart, layers=rules["layers"], pours=rules["pours"],
-                    fixed=sorted(set(rules["fixed"]) | set(board.locked), key=natkey))
+                    fixed=sorted(set(rules["fixed"]) | set(board.locked), key=natkey), loops_unknown=unknown)
     applied, ds_errors = datasheet_rules.apply(c, layout_dir / "datasheet_rules.yaml",
                                                refs=board.refs, pad_ok=board.pad_ok)
-    errors += validate(c, board.refs, board.nets)
-    info = {"applied": applied, "skipped": ds_errors, "loop_unknown": loops_mod.loops_unknown(blocks, loops)}
+    errors += validate(c, board.refs, board.nets, board._pads)
+    info = {"applied": applied, "skipped": ds_errors, "loop_unknown": unknown}
     return c, info, errors
 
 
@@ -187,7 +246,8 @@ def summary(c, info):
     lines.append("Loops (%d): %s" % (len(c.loops), ", ".join(
         "%s <= %g mm2" % (lp.id, lp.max_area_mm2) for lp in c.loops) or "none"))
     if info["loop_unknown"]:
-        lines.append("Loop unknown (pins not identified): " + ", ".join(info["loop_unknown"]))
+        lines.append("Loop unknown (switching regulator without a loop rule; the gate fails on each until "
+                     "board_rules `loops:` or `kinds:` resolves it): " + ", ".join(info["loop_unknown"]))
     lines.append("Net rules (%d): %s" % (len(c.nets), ", ".join(
         "%s %.3f mm" % (n.net, n.min_width_mm) for n in c.nets) or "none"))
     lines.append("TBD currents (net-class width used): " + (", ".join(c.tbd) or "none"))

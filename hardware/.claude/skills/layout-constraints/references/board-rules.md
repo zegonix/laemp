@@ -11,8 +11,16 @@ source kind `user` and win over generated ones.
 | `sides` | `{block id: F or B}` | board side for a block (block id = anchor ref) |
 | `sensitive` | list of refs | parts kept away from switching nodes and inductors, like MCU blocks |
 | `fixed` | list of refs | parts that must not move (added to footprints already locked on the board) |
+| `kinds` | `{block id: kind}` | override the block kind the script derived; kind is one of `buck`, `boost`, `ldo`, `ic`, `mcu`, `connector`, `led`. Use it when a switching regulator is listed as "loop unknown" because its kind could not be told |
+| `loops` | list of `{id, block, pads, sw_net, max_area_mm2, max_sw_len_mm}` | explicit hot loops; `pads` is the loop in order, each `REF.PAD` (at least 3). Defaults: `max_area_mm2` 30, `max_sw_len_mm` 5, no `sw_net`. A user loop replaces the generated loop of the same block |
 
-Unknown nets, refs or block ids make the build fail (exit 1) and are named in the output.
+Unknown nets, refs, block ids, kinds or pad numbers make the build fail (exit 1) and are named in the output; a
+malformed entry (a pad not written `REF.PAD`, a non-number limit) exits 2.
+
+A switching regulator (analyzer topology `switching`, or a buck/boost block) that ends up without a loop is listed as
+"loop unknown" in the summary and in `loops_unknown:` of `constraints.yaml`, and layout-gate fails on it. Resolve it
+with `kinds:` (when the kind was the problem) or `loops:`, or fix the pin names, then rebuild. Net names in `loops:`
+are the board's (`Net-(C17-Pad2)`), not the analyzer's (`__unnamed_50`).
 
 ## Example
 
@@ -28,4 +36,8 @@ sides:
   U2: B
 sensitive: [U5]
 fixed: [J1, H1]
+kinds:
+  U7: buck
+loops:
+  - {id: U7_hot, block: U7, pads: [C21.1, U7.10, U7.13, C21.2], sw_net: Net-(U7-SW), max_area_mm2: 12}
 ```

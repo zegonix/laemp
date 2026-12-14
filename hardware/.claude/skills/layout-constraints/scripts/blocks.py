@@ -41,6 +41,17 @@ def _ref(d):
     return d.get("reference") or d.get("ref")
 
 
+def ref_of(x):
+    """A part reference from an analyzer entry: a plain string, or a dict with 'ref' / 'reference' (the real analyzer
+    writes {ref, value, type} dicts in subcircuits[].neighbor_components and may write either form elsewhere)."""
+    if isinstance(x, dict):
+        return x.get("ref") or x.get("reference")
+    return x if isinstance(x, str) and x else None
+
+
+SW_PIN_RE = re.compile(r"^(SW|LX|PH)\d*$", re.I)
+
+
 def rail_nets(sch):
     """GND + nets named like power rails or touching >= 8 pins."""
     out = set()
@@ -51,29 +62,70 @@ def rail_nets(sch):
 
 
 def regulators(sch):
-    """{ic_ref: finding} for power-regulator findings."""
+    """{ic_ref: finding} for power-regulator findings (detector detect_power_regulators; a finding without a detector
+    counts when it has a topology). Other detectors that carry a 'topology' key (design observations) are not
+    regulators."""
     regs = {}
     for f in sch.get("findings") or []:
         if not isinstance(f, dict):
             continue
-        if "power_regulator" in str(f.get("detector", "")).lower() or "topology" in f:
-            ic = f.get("ic") or f.get("reference") or f.get("ref")
-            if isinstance(ic, dict):
-                ic = _ref(ic)
+        det = str(f.get("detector") or "").lower()
+        if "power_regulator" in det or (not det and "topology" in f):
+            ic = ref_of(f.get("ic")) or ref_of(f.get("ref")) or ref_of(f.get("reference"))
             if ic:
                 regs[ic] = f
     return regs
 
 
-def _reg_kind(finding):
-    t = str(finding.get("topology", "")).lower()
+def _sub_topology(finding):
+    pd = finding.get("power_dissipation")
+    return str(pd.get("sub_topology") or "").lower() if isinstance(pd, dict) else ""
+
+
+def is_switching(finding):
+    """A switching converter (buck, boost, buck-boost or plain 'switching'), not an LDO or charge pump."""
+    t = str(finding.get("topology") or "").lower()
+    return any(k in t for k in ("switch", "buck", "boost")) or bool(_sub_topology(finding))
+
+
+def _pin_nets(sch, ref):
+    out = []
+    for net, data in _nets(sch).items():
+        for p in _pins(data):
+            if (p.get("component") or p.get("reference") or p.get("ref")) == ref:
+                out.append((str(p.get("pin_name") or ""), net))
+    return out
+
+
+def reg_kind(finding, sch):
+    """'ldo', 'buck', 'boost' or None. The real analyzer writes topology 'switching' for both converter kinds; the
+    kind is the topology when it names one, else power_dissipation.sub_topology, else derived from the inductor: a
+    terminal on the regulator's input_rail makes a boost, one on its output_rail a buck. Buck-boost / inverting and
+    anything undecidable give None (the block stays 'ic' and, when switching, is listed in loops_unknown)."""
+    t = str(finding.get("topology") or "").lower()
     if "ldo" in t or "linear" in t:
         return "ldo"
-    if "boost" in t:
+    for text in (t, _sub_topology(finding)):
+        if "buck-boost" in text or "buck_boost" in text or "sepic" in text or "invert" in text:
+            return None
+        if "boost" in text:
+            return "boost"
+        if "buck" in text:
+            return "buck"
+    if not is_switching(finding):
+        return None
+    coil = ref_of(finding.get("inductor"))
+    nets = {n for _nm, n in _pin_nets(sch, coil)} if coil else set()
+    if finding.get("input_rail") and finding["input_rail"] in nets:
         return "boost"
-    if "buck" in t:
+    if finding.get("output_rail") and finding["output_rail"] in nets:
         return "buck"
     return None
+
+
+def switching_refs(sch):
+    """Refs of the switching regulators in the analyzer findings."""
+    return {r for r, f in regulators(sch).items() if is_switching(f)}
 
 
 def _part_nets(sch):
@@ -90,7 +142,10 @@ def _part_nets(sch):
     return by_ref, pads
 
 
-def find_blocks(sch, board_refs, rail_nets):
+def find_blocks(sch, board_refs, rail_nets, kinds=None):
+    """One block per anchor part plus 'misc'. kinds: {anchor ref: kind} overrides (board_rules `kinds:`), applied
+    before the members are assigned."""
+    kinds = kinds or {}
     types = {_ref(c): str(c.get("type", "")).lower() for c in sch.get("components") or []}
     pnets, pads = _part_nets(sch)
     regs = regulators(sch)
@@ -100,8 +155,8 @@ def find_blocks(sch, board_refs, rail_nets):
     for r in parts:
         t = types.get(r, "")
         if t in ANCHOR_TYPES or (t == "led" and pads.get(r, 0) >= 4):
-            if r in regs and _reg_kind(regs[r]):
-                kind = _reg_kind(regs[r])
+            if r in regs and reg_kind(regs[r], sch):
+                kind = reg_kind(regs[r], sch)
             elif t == "connector":
                 kind = "connector"
             elif t == "led":
@@ -110,7 +165,7 @@ def find_blocks(sch, board_refs, rail_nets):
                 kind = "mcu"
             else:
                 kind = "ic"
-            anchors[r] = kind
+            anchors[r] = kinds.get(r, kind)
     anchor_list = sorted(anchors, key=natkey)
 
     def signal(r):
@@ -143,13 +198,37 @@ def find_blocks(sch, board_refs, rail_nets):
 
     # subcircuit seeds
     claims = {}
+    part_set = set(parts)
     for sub in sch.get("subcircuits") or []:
-        center = sub.get("center_ic") or sub.get("center") or sub.get("ic")
+        if not isinstance(sub, dict):
+            continue
+        center = ref_of(sub.get("center_ic")) or ref_of(sub.get("center")) or ref_of(sub.get("ic"))
         if center not in anchors:
             continue
-        for m in sub.get("neighbor_components") or []:
-            if m in set(parts) and m not in anchors:
+        for m in (ref_of(x) for x in sub.get("neighbor_components") or []):
+            if m in part_set and m not in anchors:
                 claims.setdefault(m, set()).add(center)
+    # a boost's hot loop runs through the output diode into the output cap; the cap sits on the diode's far net, two
+    # hops from the IC, and is often closer to the load (an LED, a connector): claim the diode, and the output caps
+    # when the subcircuit gave the block none
+    for a, kind in anchors.items():
+        if kind != "boost":
+            continue
+        sw = {n for nm, n in _pin_nets(sch, a) if SW_PIN_RE.match(nm)}
+        sw |= {regs[a]["sw_net"]} if a in regs and regs[a].get("sw_net") else set()
+        for d in parts:
+            if types.get(d) != "diode" or d in anchors or not sw & set(pnets.get(d, {})):
+                continue
+            claims.setdefault(d, set()).add(a)
+            for far in set(pnets.get(d, {})) - sw:
+                if is_ground(far):
+                    continue
+                caps = [cap for cap in parts
+                        if types.get(cap) == "capacitor" and cap not in anchors and far in pnets.get(cap, {})
+                        and len(pnets[cap]) == 2 and any(is_ground(n) for n in pnets[cap])]
+                if not any(a in claims.get(cap, ()) for cap in caps):
+                    for cap in caps:
+                        claims.setdefault(cap, set()).add(a)
 
     owner = {}
     for m, cands in claims.items():
@@ -169,16 +248,18 @@ def find_blocks(sch, board_refs, rail_nets):
             if str(p.get("pin_type", "")).lower() == "power_in":
                 r = p.get("component") or p.get("reference") or p.get("ref")
                 power_in.setdefault(net, set()).add(r)
+    # a regulator is supplied from its input rail even when its symbol types the VIN pins 'input'
+    for r, f in regs.items():
+        if f.get("input_rail"):
+            power_in.setdefault(f["input_rail"], set()).add(r)
     decoup = {}
     for f in sch.get("findings") or []:
         if isinstance(f, dict) and "decoupling" in str(f.get("detector", "")).lower():
-            ic = f.get("ic") or f.get("reference") or f.get("ref")
-            if isinstance(ic, dict):
-                ic = _ref(ic)
+            ic = ref_of(f.get("ic")) or ref_of(f.get("reference")) or ref_of(f.get("ref"))
             caps = []
             for key in ("caps", "capacitors", "components"):
                 for c in f.get(key) or []:
-                    caps.append(_ref(c) if isinstance(c, dict) else c)
+                    caps.append(ref_of(c))
             for c in caps:
                 if ic in anchors:
                     decoup.setdefault(c, ic)

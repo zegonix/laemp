@@ -1,0 +1,126 @@
+{
+  "analyzer_type": "schematic",
+  "_note": "Shaped like the real analyze_schematic.py output (signal_detectors.py _build_regulator_record, ic_analysis.py subcircuits): regulator findings keyed 'ref' with topology 'switching' and 'inductor' as a plain string, sub_topology only inside power_dissipation (present for U1, absent for U2), subcircuit neighbor_components as {ref, value, type} dicts, a decoupling finding without an IC, a design observation carrying 'topology' but no ref, unnamed nets and sheet-less names that the board names differently.",
+  "components": [
+    {"reference": "J1", "value": "24V in", "type": "connector", "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"},
+    {"reference": "J2", "value": "LED", "type": "connector", "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"},
+    {"reference": "J3", "value": "CTRL", "type": "connector", "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"},
+    {"reference": "U1", "value": "", "lib_id": "laemp:LMR51450", "type": "ic", "footprint": "Package_SO:SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.29x3mm"},
+    {"reference": "U2", "value": "TPS61165DRV", "lib_id": "Driver_LED:TPS61165DRV", "type": "ic", "footprint": "Package_TO_SOT_SMD:SOT-23-6"},
+    {"reference": "C1", "value": "2.2uF", "type": "capacitor", "footprint": "Capacitor_SMD:C_0603_1608Metric"},
+    {"reference": "C2", "value": "10uF 50V X7R", "type": "capacitor", "footprint": "Capacitor_SMD:C_1206_3216Metric"},
+    {"reference": "C3", "value": "100nF", "type": "capacitor", "footprint": "Capacitor_SMD:C_0603_1608Metric"},
+    {"reference": "C4", "value": "22uF", "type": "capacitor", "footprint": "Capacitor_SMD:C_1206_3216Metric"},
+    {"reference": "C5", "value": "4.7uF 50V X7R", "type": "capacitor", "footprint": "Capacitor_SMD:C_1206_3216Metric"},
+    {"reference": "C6", "value": "1uF", "type": "capacitor", "footprint": "Capacitor_SMD:C_1206_3216Metric"},
+    {"reference": "C7", "value": "220nF", "type": "capacitor", "footprint": "Capacitor_SMD:C_0603_1608Metric"},
+    {"reference": "L1", "value": "10uH", "type": "inductor", "footprint": "Inductor_SMD:L_1210_3225Metric"},
+    {"reference": "L2", "value": "22uH", "type": "inductor", "footprint": "Inductor_SMD:L_1210_3225Metric"},
+    {"reference": "D1", "value": "SS16", "type": "diode", "footprint": "Diode_SMD:D_SOD-123"},
+    {"reference": "R1", "value": "100k", "type": "resistor", "footprint": "Resistor_SMD:R_0603_1608Metric"},
+    {"reference": "R2", "value": "5k62", "type": "resistor", "footprint": "Resistor_SMD:R_0603_1608Metric"},
+    {"reference": "R3", "value": "1R", "type": "resistor", "footprint": "Resistor_SMD:R_0603_1608Metric"}
+  ],
+  "nets": {
+    "+24V": {"name": "+24V", "pins": [
+      {"component": "J1", "pin_number": "1", "pin_name": "1", "pin_type": "passive"},
+      {"component": "#PWR01", "pin_number": "1", "pin_name": "", "pin_type": "power_in"},
+      {"component": "U1", "pin_number": "3", "pin_name": "VIN", "pin_type": "input"},
+      {"component": "U1", "pin_number": "4", "pin_name": "EN", "pin_type": "input"},
+      {"component": "U1", "pin_number": "8", "pin_name": "VIN", "pin_type": "input"},
+      {"component": "C1", "pin_number": "1", "pin_name": "", "pin_type": "passive"},
+      {"component": "C2", "pin_number": "1", "pin_name": "", "pin_type": "passive"}]},
+    "GND": {"name": "GND", "pins": [
+      {"component": "J1", "pin_number": "2", "pin_name": "2", "pin_type": "passive"},
+      {"component": "J3", "pin_number": "2", "pin_name": "2", "pin_type": "passive"},
+      {"component": "U1", "pin_number": "6", "pin_name": "AGND", "pin_type": "input"},
+      {"component": "U1", "pin_number": "9", "pin_name": "PGND_DAP", "pin_type": "input"},
+      {"component": "U2", "pin_number": "3", "pin_name": "GND", "pin_type": "power_in"},
+      {"component": "C1", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "C2", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "C4", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "C5", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "C6", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "C7", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "R2", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "R3", "pin_number": "2", "pin_name": "", "pin_type": "passive"}]},
+    "__unnamed_50": {"name": "__unnamed_50", "pins": [
+      {"component": "U1", "pin_number": "1", "pin_name": "SW", "pin_type": "input"},
+      {"component": "U1", "pin_number": "7", "pin_name": "SW", "pin_type": "input"},
+      {"component": "C3", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "L1", "pin_number": "1", "pin_name": "1", "pin_type": "passive"}]},
+    "__unnamed_49": {"name": "__unnamed_49", "pins": [
+      {"component": "U1", "pin_number": "2", "pin_name": "BOOT", "pin_type": "input"},
+      {"component": "C3", "pin_number": "1", "pin_name": "", "pin_type": "passive"}]},
+    "__unnamed_59": {"name": "__unnamed_59", "pins": [
+      {"component": "U1", "pin_number": "5", "pin_name": "FB", "pin_type": "input"},
+      {"component": "R1", "pin_number": "2", "pin_name": "", "pin_type": "passive"},
+      {"component": "R2", "pin_number": "1", "pin_name": "", "pin_type": "passive"}]},
+    "+15V": {"name": "+15V", "pins": [
+      {"component": "L1", "pin_number": "2", "pin_name": "2", "pin_type": "passive"},
+      {"component": "C4", "pin_number": "1", "pin_name": "", "pin_type": "passive"},
+      {"component": "R1", "pin_number": "1", "pin_name": "", "pin_type": "passive"},
+      {"component": "U2", "pin_number": "6", "pin_name": "VIN", "pin_type": "power_in"},
+      {"component": "L2", "pin_number": "1", "pin_name": "1", "pin_type": "passive"},
+      {"component": "C5", "pin_number": "1", "pin_name": "", "pin_type": "passive"}]},
+    "__unnamed_60": {"name": "__unnamed_60", "pins": [
+      {"component": "L2", "pin_number": "2", "pin_name": "2", "pin_type": "passive"},
+      {"component": "D1", "pin_number": "2", "pin_name": "A", "pin_type": "passive"},
+      {"component": "U2", "pin_number": "4", "pin_name": "SW", "pin_type": "power_out"}]},
+    "LED_RED+": {"name": "LED_RED+", "pins": [
+      {"component": "C6", "pin_number": "1", "pin_name": "", "pin_type": "passive"},
+      {"component": "D1", "pin_number": "1", "pin_name": "K", "pin_type": "passive"},
+      {"component": "J2", "pin_number": "1", "pin_name": "1", "pin_type": "passive"}]},
+    "LED_RED-": {"name": "LED_RED-", "pins": [
+      {"component": "U2", "pin_number": "1", "pin_name": "FB", "pin_type": "input"},
+      {"component": "R3", "pin_number": "1", "pin_name": "", "pin_type": "passive"},
+      {"component": "J2", "pin_number": "2", "pin_name": "2", "pin_type": "passive"}]},
+    "__unnamed_55": {"name": "__unnamed_55", "pins": [
+      {"component": "U2", "pin_number": "2", "pin_name": "COMP", "pin_type": "output"},
+      {"component": "C7", "pin_number": "1", "pin_name": "", "pin_type": "passive"}]},
+    "CTRL_RED": {"name": "CTRL_RED", "pins": [
+      {"component": "U2", "pin_number": "5", "pin_name": "CTRL", "pin_type": "input"},
+      {"component": "J3", "pin_number": "1", "pin_name": "1", "pin_type": "passive"}]}
+  },
+  "subcircuits": [
+    {"center_ic": "U1", "ic_value": "", "ic_mpn": "LMR51450", "ic_lib_id": "laemp:LMR51450",
+     "neighbor_components": [
+       {"ref": "C3", "value": "100nF", "type": "capacitor"},
+       {"ref": "L1", "value": "10uH", "type": "inductor"},
+       {"ref": "R1", "value": "100k", "type": "resistor"},
+       {"ref": "R2", "value": "5k62", "type": "resistor"}],
+     "description": ""},
+    {"center_ic": "U2", "ic_value": "TPS61165DRV", "ic_mpn": "", "ic_lib_id": "Driver_LED:TPS61165DRV",
+     "neighbor_components": [
+       {"ref": "C7", "value": "220nF", "type": "capacitor"},
+       {"ref": "D1", "value": "SS16", "type": "diode"},
+       {"ref": "J2", "value": "LED", "type": "connector"},
+       {"ref": "J3", "value": "CTRL", "type": "connector"},
+       {"ref": "L2", "value": "22uH", "type": "inductor"},
+       {"ref": "R3", "value": "1R", "type": "resistor"}],
+     "description": "LED driver"}
+  ],
+  "findings": [
+    {"ref": "U1", "value": "", "lib_id": "laemp:LMR51450", "topology": "switching", "inductor": "L1",
+     "sw_net": "__unnamed_50", "has_bootstrap": true, "output_rail": "+15V", "input_rail": "+24V",
+     "fb_net": "__unnamed_59", "estimated_vout": 15.035,
+     "detector": "detect_power_regulators", "rule_id": "PR-DET", "category": "power_management", "severity": "info",
+     "confidence": "deterministic", "evidence_source": "topology", "summary": "Regulator U1 switching",
+     "components": ["U1"], "nets": [], "pins": [],
+     "input_capacitors": [{"ref": "C2", "value": "10uF 50V X7R", "farads": 1e-05}, {"ref": "C1", "value": "2.2uF", "farads": 2.2e-06}],
+     "output_capacitors": [{"ref": "C4", "value": "22uF", "farads": 2.2e-05}],
+     "power_dissipation": {"vin_estimated_V": 24.0, "vout_V": 15.035, "efficiency_assumed": 0.85,
+                           "estimated_iout_A": 0.22, "estimated_pdiss_W": 0.584, "topology": "switching",
+                           "sub_topology": "buck"}},
+    {"ref": "U2", "value": "TPS61165DRV", "lib_id": "Driver_LED:TPS61165DRV", "topology": "switching",
+     "inductor": "L2", "sw_net": "__unnamed_60", "input_rail": "+15V", "fb_net": "LED_RED-",
+     "switching_frequency_hz": 500000.0, "detector": "detect_power_regulators", "rule_id": "PR-DET",
+     "category": "power_management", "severity": "info", "confidence": "deterministic",
+     "evidence_source": "topology", "summary": "Regulator U2 switching", "components": ["U2"], "nets": [], "pins": [],
+     "input_capacitors": [{"ref": "C5", "value": "4.7uF 50V X7R", "farads": 4.7e-06}]},
+    {"detector": "detect_decoupling", "rail": "+24V",
+     "capacitors": [{"ref": "C1", "value": "2.2uF", "farads": 2.2e-06}, {"ref": "C2", "value": "10uF 50V X7R", "farads": 1e-05}],
+     "components": ["C1", "C2"]},
+    {"detector": "detect_design_observations", "topology": "switching", "summary": "switching regulator without input TVS"}
+  ]
+}

@@ -40,17 +40,26 @@ generated `constraints.yaml`. A missing `board_rules.yaml` or `datasheet_rules.y
    saved as `constraints.yaml.bak` first. Regenerating overwrites `constraints.yaml`: user edits belong in
    `board_rules.yaml`, which wins over generated rules.
 5. **Show the summary and resolve TBD currents with the user.** The summary lists blocks with member counts, loops,
-   net rules, datasheet rules applied or skipped, blocks whose loop pins could not be identified ("loop unknown"),
-   and power nets with unknown current (TBD). TBD nets get the net-class width only, which is not a current check.
+   net rules, datasheet rules applied or skipped, switching regulators without a loop rule ("loop unknown"), and
+   power nets with unknown current (TBD). TBD nets get the net-class width only, which is not a current check.
    Ask the user for each TBD current: either they add it to `currents:` in `board_rules.yaml` (then rerun) or they
    accept the net-class width. Do not invent currents.
+6. **Resolve "loop unknown".** Each one is written to `loops_unknown:` and layout-gate fails on it. Read the
+   regulator's datasheet: if it is a buck or boost the script could not classify, add `kinds: {U7: buck}`; otherwise
+   write the hot loop into `loops:` (`REF.PAD` in order, board net names) and rebuild. See
+   `references/board-rules.md`.
 
 ## What the script decides
 
 - **Blocks**: one per anchor part (IC, module, connector, multi-pad LED); passives join the nearest anchor over
   signal nets. Rail-only passives follow the datasheet decoupling findings, then the supply pin they sit on.
-- **Loops**: buck/boost hot-loop pad order (async with diode, sync without). Defaults, source `heuristic`: loop area
-  30 mm2, switching-node length 5 mm.
+- **Kind**: the analyzer writes topology `switching` for every converter. The kind is the topology when it says
+  buck/boost, else `power_dissipation.sub_topology`, else the inductor: a terminal on the regulator's input rail
+  makes a boost, one on its output rail a buck. Buck-boost and undecidable parts stay `ic` and are "loop unknown".
+- **Loops**: buck/boost hot-loop pad order (async with diode, sync without). The ground pin is PGND before GND
+  before an exposed pad before AGND. Defaults, source `heuristic`: loop area 30 mm2, switching-node length 5 mm.
+- **Net names**: the analyzer's net names (`__unnamed_50`, `LED_RED+` without the sheet path) are mapped to the
+  board's by the pads each net touches, so every rule names board nets.
 - **Widths**: IPC-2221 for the thinnest copper the net may use, never below the net-class width; nets from 0.5 A up
   are limited to outer layers.
 - **Proximity**: decoupling caps 2.0 mm from the supply pad, feedback divider 3.0 mm from the FB pad, switching node
@@ -59,7 +68,8 @@ generated `constraints.yaml`. A missing `board_rules.yaml` or `datasheet_rules.y
 
 ## Gotchas
 
-- Net-class widths come from the `.kicad_pro`; pcbnew reports Default for every net when run with `-I`.
+- Net-class widths are read from the `.kicad_pro` (net-class table, explicit assignments, patterns), not from
+  pcbnew's net info, so they do not depend on how the board was loaded.
 - Stackup copper thickness is read from the board's `(stackup ...)` text; without it the script assumes 35 um outer
   and 15 um inner copper.
 - A renamed part or net makes the file stale: validation fails and names it. Rebuild before placing.

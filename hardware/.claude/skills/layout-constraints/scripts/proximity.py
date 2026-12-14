@@ -4,7 +4,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
-from blocks import is_ground, natkey
+from blocks import is_ground, natkey, regulators
 from loops import comp_types, pin_table
 from pcbkit.constraints import KeepApart, KeepNear, Source
 
@@ -12,6 +12,7 @@ DECOUPLING_MM = 2.0
 FEEDBACK_MM = 3.0
 APART_MM = 5.0
 FB_RE = re.compile(r"^(FB|VFB|ADJ)\d*$", re.I)
+VIN_NAME_RE = re.compile(r"^(P?VIN|IN|VI|VCC|VDD)\d*$", re.I)
 
 
 def _src(text):
@@ -58,12 +59,17 @@ def rules(blocks, loops, sch, sensitive=()):
 
 
 def _supply_pins(sch, ref):
+    """(pin number, net) of the part's supply pins: power_in pins, plus a regulator's pins on its input rail (vendor
+    symbols often type VIN 'input')."""
+    reg = regulators(sch).get(ref) or {}
+    vin = reg.get("input_rail")
     out = []
     for net, data in (sch.get("nets") or {}).items():
         if is_ground(net):
             continue
         for p in (data or {}).get("pins") or []:
             r = p.get("component") or p.get("reference") or p.get("ref")
-            if r == ref and str(p.get("pin_type", "")).lower() == "power_in":
+            if r == ref and (str(p.get("pin_type", "")).lower() == "power_in"
+                             or (vin and net == vin and VIN_NAME_RE.match(str(p.get("pin_name") or "")))):
                 out.append((str(p.get("pin_number", "")), net))
     return sorted(out, key=lambda t: natkey(t[0]))

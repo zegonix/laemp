@@ -6,10 +6,41 @@ import yaml
 
 sys.dont_write_bytecode = True
 
-from pcbkit.constraints import LayerRule, PourRule, Source
+from pcbkit.constraints import LayerRule, Loop, PourRule, Source
 
 SOURCE = Source("user", "board_rules.yaml")
 DEFAULT_NECK_MM = 1.0
+DEFAULT_LOOP_AREA_MM2 = 30
+DEFAULT_SW_LEN_MM = 5
+KINDS = ("buck", "boost", "ldo", "ic", "mcu", "connector", "led")
+
+
+def _pad(text, where):
+    """'U1.13' -> ('U1', '13'); the pad number is what follows the last dot."""
+    s = str(text)
+    ref, dot, num = s.rpartition(".")
+    if not dot or not ref or not num:
+        raise ValueError("board_rules.yaml: %s pad %r must be written REF.PAD (e.g. U1.13)" % (where, s))
+    return ref, num
+
+
+def _loops(data):
+    out = []
+    for d in _items(data, "loops"):
+        lid = str(_need(d, "loops", "id"))
+        pads = d.get("pads")
+        if not isinstance(pads, list) or len(pads) < 3:
+            raise ValueError("board_rules.yaml: loop %s needs 'pads', a list of at least 3 REF.PAD entries" % lid)
+        try:
+            area = float(d.get("max_area_mm2", DEFAULT_LOOP_AREA_MM2))
+            sw_len = float(d.get("max_sw_len_mm", DEFAULT_SW_LEN_MM))
+        except (TypeError, ValueError):
+            raise ValueError("board_rules.yaml: loop %s: max_area_mm2 / max_sw_len_mm must be numbers" % lid)
+        out.append(Loop(id=lid, block=str(_need(d, "loops", "block")),
+                        pads=[_pad(p, "loop %s" % lid) for p in pads], max_area_mm2=area,
+                        sw_net=(str(d["sw_net"]) if d.get("sw_net") else None), max_sw_len_mm=sw_len,
+                        source=SOURCE))
+    return out
 
 
 def _section(data, name, kind):
@@ -37,7 +68,8 @@ def _need(d, name, key):
 
 def load(path):
     """Dict with currents {net: amps|None}, layers [LayerRule], pours [PourRule], sides {block: side},
-    sensitive [ref], fixed [ref]. A missing file gives the empty result."""
+    sensitive [ref], fixed [ref], kinds {block: kind}, loops [Loop] (explicit hot loops, source user).
+    A missing file gives the empty result."""
     path = Path(path)
     data = {}
     if path.is_file():
@@ -73,4 +105,6 @@ def load(path):
     return {"currents": currents, "layers": layers, "pours": pours,
             "sides": {str(k): v for k, v in _section(data, "sides", dict).items()},
             "sensitive": list(_section(data, "sensitive", list)),
-            "fixed": list(_section(data, "fixed", list))}
+            "fixed": list(_section(data, "fixed", list)),
+            "kinds": {str(k): str(v) for k, v in _section(data, "kinds", dict).items()},
+            "loops": _loops(data)}

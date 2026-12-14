@@ -4,17 +4,22 @@ import sys
 
 sys.dont_write_bytecode = True
 
-from blocks import _ref, is_ground, natkey
+from blocks import SW_PIN_RE, _ref, is_ground, natkey, switching_refs
 from pcbkit.constraints import Loop, Source
 
 MAX_AREA_MM2 = 30
 MAX_SW_LEN_MM = 5
 SOURCE = ("heuristic", "default switching-loop limit, no datasheet value")
 
-SW_RE = re.compile(r"^(SW|LX)\d*$", re.I)
-VIN_RE = re.compile(r"^(VIN|IN|VI)\d*$", re.I)
+SW_RE = SW_PIN_RE
+VIN_RE = re.compile(r"^(P?VIN|IN|VI)\d*$", re.I)
 VOUT_RE = re.compile(r"^(VOUT|OUT|VO)\d*$", re.I)
-GND_RE = re.compile(r"^(PGND|GND)\d*$", re.I)
+# ground pins of a converter IC, most preferred first: power ground, plain ground, exposed pad, analog/digital ground
+# (laemp's LMR51450 has PGND_DAP and AGND; the hot loop returns to PGND)
+GND_RANKS = (re.compile(r"^(PGND|PVSS)([_\-]?\w*)?$", re.I),
+             re.compile(r"^(GND|VSS)([_\-]?\w*)?$", re.I),
+             re.compile(r"^(DAP|EP|EPAD|PAD|TAB|THERMAL(_?PAD)?)\d*$", re.I),
+             re.compile(r"^(AGND|DGND|SGND|AVSS)([_\-]?\w*)?$", re.I))
 _UNITS = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "": 1.0}
 
 
@@ -48,11 +53,23 @@ def farads(text):
 
 
 def find_pin(pins, regex, prefer=None):
-    """First pin of one IC whose name matches regex. prefer: a regex tried first."""
-    for rx in ([prefer] if prefer else []) + [regex]:
+    """First pin of one IC whose name matches regex. prefer: a regex, or a list of regexes, tried first in order."""
+    first = prefer if isinstance(prefer, (list, tuple)) else ([prefer] if prefer else [])
+    for rx in list(first) + [regex]:
         for num, name, net in pins:
             if rx.match(name):
                 return num, net
+    return None
+
+
+def gnd_pin(pins):
+    """The IC's ground pin for the hot loop (PGND before GND before an exposed pad before AGND); a pin on a ground
+    net wins over a name match on another net."""
+    for on_ground in (True, False):
+        for rx in GND_RANKS:
+            for num, name, net in pins:
+                if rx.match(name) and (is_ground(net) or not on_ground):
+                    return num, net
     return None
 
 
@@ -74,7 +91,7 @@ def _loop(block, sch, pins, types, values):
     a = block.anchor
     ic = pins.get(a, [])
     sw = find_pin(ic, SW_RE)
-    gnd = find_pin(ic, GND_RE, prefer=re.compile(r"^PGND\d*$", re.I))
+    gnd = gnd_pin(ic)
     if not sw:
         return None
     sw_net = sw[1]
@@ -130,7 +147,12 @@ def find_loops(blocks, sch):
     return out
 
 
-def loops_unknown(blocks, loops):
-    """Ids of converter blocks for which no loop could be built."""
+def loops_unknown(blocks, loops, sch=None, not_switching=()):
+    """Ids of switching-regulator blocks without a loop rule: buck/boost blocks, plus blocks anchored on a switching
+    regulator of the analyzer findings whose kind could not be decided. not_switching: block ids the user re-kinded to
+    a non-converter kind (board_rules `kinds:`)."""
     have = {lp.block for lp in loops}
-    return [b.id for b in blocks if b.kind in ("buck", "boost") and b.id not in have]
+    sw = switching_refs(sch) if sch else set()
+    return [b.id for b in blocks
+            if b.id not in have and b.id not in not_switching
+            and (b.kind in ("buck", "boost") or (b.kind != "misc" and b.anchor in sw and b.kind != "ldo"))]
