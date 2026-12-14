@@ -15,17 +15,25 @@ from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gatectx  # noqa: E402
-from checks import layers, routing, widths  # noqa: E402
+from checks import courtyards, layers, loops, pours, proximity, routing, widths  # noqa: E402
 from pcbkit import constraints as cons  # noqa: E402
 from pcbkit import drc, safewrite  # noqa: E402
 from pcbkit.results import CheckResult  # noqa: E402
 
 NOISE = re.compile(r"memory leak|image handler")
 
-# Task 5 extends the placement list (and adds to routed).
+def _loops_placement(g, c):
+    return loops.check_loops(g, c, routed=False)
+
+
+def _loops_routed(g, c):
+    return loops.check_loops(g, c, routed=True)
+
+
 CHECKS = {
-    "placement": [],
-    "routed": [widths.check_min_width, widths.check_mixed, routing.check_routing, layers.check_layers],
+    "placement": [_loops_placement, proximity.check_proximity, courtyards.check_courtyards],
+    "routed": [widths.check_min_width, widths.check_mixed, routing.check_routing, layers.check_layers,
+               _loops_routed, proximity.check_proximity, pours.check_pours, courtyards.check_courtyards],
 }
 DRC_STAGES = {"routed"}
 

@@ -1,0 +1,113 @@
+import _paths  # noqa: F401
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+import _fx  # noqa: E402
+import gatectx  # noqa: E402
+from checks import pours  # noqa: E402
+from pcbkit import testing  # noqa: E402
+from pcbkit.constraints import Constraints, PourRule  # noqa: E402
+
+R = ("Resistor_SMD", "R_0603_1608Metric")
+
+
+def dumbbell(bridge):
+    h = bridge / 2
+    return [(7, 7), (13, 7), (13, 10 - h), (27, 10 - h), (27, 7), (33, 7), (33, 13), (27, 13), (27, 10 + h),
+            (13, 10 + h), (13, 13), (7, 13)]
+
+
+class PourTests(unittest.TestCase):
+    def mk(self, layers=2):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        return testing.make_board(Path(t.name), layers=layers)
+
+    def cons(self, rule):
+        return Constraints(board="proj", pours=[rule])
+
+    def vout_board(self, bridge):
+        board = self.mk()
+        testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "VOUT"})
+        testing.add_fp(board, "RB", *R, (30, 10), nets={"1": "VOUT"})
+        _fx.add_filled_zone(board, "VOUT", "F.Cu", dumbbell(bridge))
+        return board
+
+    def test_pour_neck_too_narrow(self):
+        board = self.vout_board(0.3)
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], False, 1, _fx.SRC)))
+        self.assertFalse(r.passed)
+        self.assertIn("neck", r.offenders[0].detail)
+
+    def test_pour_neck_wide_enough(self):
+        board = self.vout_board(0.8)
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], False, 1, _fx.SRC)))
+        self.assertTrue(r.passed, r.offenders)
+
+    def test_neck_ok_directly(self):
+        board = self.vout_board(0.3)
+        g = gatectx.GateCtx(board)
+        z = [z for z in g.rc.zones][0]
+        fill = z.GetFilledPolysList(g.layer_id("F.Cu"))
+        pads = g.pads_of_net("VOUT")
+        self.assertFalse(pours.neck_ok(fill, pads, 0.5))
+        self.assertTrue(pours.neck_ok(fill, pads, 0.2))
+
+    def test_fed_pad_not_covered_fails(self):
+        board = self.mk()
+        testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "VOUT"})
+        testing.add_fp(board, "RB", *R, (30, 10), nets={"1": "VOUT"})
+        _fx.add_filled_zone(board, "VOUT", "F.Cu", _fx.rect(7, 7, 13, 13))
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], False, 1, _fx.SRC)))
+        self.assertFalse(r.passed)
+        self.assertIn("RB.1", r.offenders[0].detail)
+
+    def test_one_piece_fails_with_two_islands(self):
+        board = self.mk()
+        testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "VOUT"})
+        _fx.add_filled_zone(board, "VOUT", "F.Cu", _fx.rect(5, 5, 35, 35),
+                            [_fx.rect(5, 5, 15, 15), _fx.rect(25, 25, 35, 35)])
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], True, 1, _fx.SRC)))
+        self.assertFalse(r.passed)
+        self.assertTrue(any("pieces" in o.detail for o in r.offenders))
+
+    def test_missing_zone_on_rule_layer_fails(self):
+        board = self.mk()
+        testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "VOUT"})
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], False, 1, _fx.SRC)))
+        self.assertFalse(r.passed)
+
+    def test_feeds_blocks_limits_fed_pads(self):
+        from pcbkit.constraints import Block
+        board = self.mk()
+        testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "VOUT"})
+        testing.add_fp(board, "RB", *R, (30, 10), nets={"1": "VOUT"})
+        _fx.add_filled_zone(board, "VOUT", "F.Cu", _fx.rect(7, 7, 13, 13))
+        blk = Block("B1", "buck", "RA", ["RA"], None, _fx.SRC)
+        c = Constraints(board="proj", blocks=[blk], pours=[PourRule("VOUT", ["F.Cu"], 0.5, ["B1"], False, 1, _fx.SRC)])
+        self.assertTrue(pours.check_pours(gatectx.GateCtx(board), c).passed)
+
+    def test_pour_rules_on_two_layer_board(self):              # Review Focus 3
+        board = self.mk(2)
+        testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "GND"})
+        testing.add_fp(board, "RB", *R, (30, 30), side="B", nets={"1": "GND"})
+        for layer in ("F.Cu", "B.Cu"):
+            _fx.add_filled_zone(board, "GND", layer, _fx.rect(2, 2, 48, 48))
+        g = gatectx.GateCtx(board)
+        self.assertEqual(g.layer_id("In1.Cu"), -1)
+        r = pours.check_pours(g, self.cons(PourRule("GND", ["F.Cu", "B.Cu"], 0.5, [], True, 1, _fx.SRC)))
+        self.assertTrue(r.passed, r.offenders)
+
+    def test_rule_layer_absent_on_board_is_noted_not_failed(self):
+        board = self.mk(2)
+        testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "GND"})
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("GND", ["In1.Cu"], 0.5, [], True, 1, _fx.SRC)))
+        self.assertTrue(r.passed)
+        self.assertTrue(any("In1.Cu" in n for n in r.notes))
+
+
+if __name__ == "__main__":
+    unittest.main()

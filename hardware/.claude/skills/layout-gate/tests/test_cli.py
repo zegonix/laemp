@@ -73,8 +73,18 @@ class CliTests(unittest.TestCase):
             gate.run_gate(self.board, c, [], "placement")
         self.assertTrue(any("U99" in e for e in cm.exception.errors))
 
-    def test_placement_stage_has_no_checks_yet(self):
+    def test_stage_registries(self):
+        names = lambda st: [r.name for r in gate.run_gate(self.board, constraints.load_constraints(self.cfile), [], st,
+                                                          skip_drc=True)]
+        self.assertEqual(names("placement"), ["loops", "proximity", "courtyards"])
+        self.assertEqual(names("routed"), ["width", "mixed_width", "routing", "layers", "loops", "proximity",
+                                           "pours", "courtyards", "drc"])
+
+    def test_empty_stage_reports_no_checks_registered(self):
         buf = io.StringIO()
+        saved = gate.CHECKS["placement"]
+        gate.CHECKS["placement"] = []
+        self.addCleanup(gate.CHECKS.__setitem__, "placement", saved)
         with contextlib.redirect_stdout(buf):
             rc = gate.main([str(self.board), "--constraints", str(self.cfile), "--stage", "placement"])
         self.assertEqual(rc, 0)
