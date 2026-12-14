@@ -1,0 +1,166 @@
+"""Stage 3: sensitive signals. Feedback nets, and the nets of MCU blocks that come close to a switching block, are routed
+at the net-class width with the keep-apart regions of constraints.yaml (inflated by min_mm) as obstacles."""
+import math
+import re
+import sys
+
+sys.dont_write_bytecode = True
+
+import netroute  # noqa: E402
+import pcbnew as pn  # noqa: E402
+from rc_common import MM, P, V, dist, seg_point_dist  # noqa: E402
+from routelog import RouteLog  # noqa: E402
+
+NEAR_SWITCHING_MM = 10.0
+FB_RE = re.compile(r"(^|[^A-Za-z0-9])V?FB\d*([^A-Za-z0-9]|$)", re.I)
+GND_RE = re.compile(r"(^|[^A-Za-z0-9])[A-Z]?GND[A-Z]?\d*([^A-Za-z0-9]|$)", re.I)
+
+
+# ---- geometry ------------------------------------------------------------------------------------------------------
+def _poly_from(pts):
+    ol = pn.SHAPE_LINE_CHAIN()
+    for p in pts:
+        ol.Append(V(*p))
+    ol.SetClosed(True)
+    s = pn.SHAPE_POLY_SET()
+    s.AddOutline(ol)
+    return s
+
+
+def _capsule(a, b, radius, n=16):
+    """Polygon (as SHAPE_POLY_SET) covering the segment a-b fattened by `radius`, never smaller than the true capsule."""
+    R = radius / math.cos(math.pi / (2 * n))
+    ang = math.atan2(b[1] - a[1], b[0] - a[0])
+    pts = [(b[0] + R * math.cos(ang - math.pi / 2 + math.pi * k / n), b[1] + R * math.sin(ang - math.pi / 2 + math.pi * k / n))
+           for k in range(n + 1)]
+    pts += [(a[0] + R * math.cos(ang + math.pi / 2 + math.pi * k / n), a[1] + R * math.sin(ang + math.pi / 2 + math.pi * k / n))
+            for k in range(n + 1)]
+    return _poly_from(pts)
+
+
+def _inflated(poly, mm):
+    out = pn.SHAPE_POLY_SET(poly)
+    out.Inflate(MM(mm), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02))
+    return out
+
+
+def _bbox_poly(bb):
+    x0, y0, x1, y1 = (pn.ToMM(v) for v in (bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom()))
+    return _poly_from([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+
+def _courtyard(fp):
+    lay = pn.B_CrtYd if fp.GetLayer() == pn.B_Cu else pn.F_CrtYd
+    cy = fp.GetCourtyard(lay)
+    if cy.OutlineCount() == 0:
+        return _bbox_poly(fp.GetBoundingBox(False))
+    return pn.SHAPE_POLY_SET(cy)
+
+
+def _pad_poly(pad):
+    try:
+        s = pad.GetEffectivePolygon(pad.GetLayer(), pn.ERROR_INSIDE)
+        if s.OutlineCount():
+            return pn.SHAPE_POLY_SET(s)
+    except Exception:  # noqa: BLE001
+        pass
+    return _bbox_poly(pad.GetBoundingBox())
+
+
+def _dist_to_poly(pt, poly):
+    if poly.Contains(V(*pt)):
+        return 0.0
+    best = 1e18
+    for i in range(poly.OutlineCount()):
+        ch = poly.Outline(i)
+        n = ch.PointCount()
+        pts = [P(ch.CPoint(k)) for k in range(n)]
+        best = min(best, min(seg_point_dist(pts[k], pts[(k + 1) % n], pt) for k in range(n)))
+    return best
+
+
+# ---- which nets ----------------------------------------------------------------------------------------------------
+def _switching_blocks(c):
+    ids = {lp.block for lp in c.loops}
+    return [b for b in c.blocks if b.kind in ("buck", "boost") or b.id in ids]
+
+
+def _members(b):
+    return list(dict.fromkeys(([b.anchor] if b.anchor else []) + list(b.members or [])))
+
+
+def _near_switching(ctx, c, net):
+    polys = []
+    for b in _switching_blocks(c):
+        for f in ctx.fps:
+            if f.GetReference() in _members(b):
+                polys.append(_courtyard(f))
+    pads = [p for p in ctx.pads if p.GetNetname() == net]
+    return any(_dist_to_poly(P(p.GetPosition()), poly) <= NEAR_SWITCHING_MM for p in pads for poly in polys)
+
+
+def sensitive_nets(ctx, c):
+    """Sorted names: nets named like a feedback node, plus nets of MCU blocks within 10 mm of a switching block.
+    Power nets (net rule, pour, non-Default class, switch node) and ground are never signals."""
+    count = {}
+    for p in ctx.pads:
+        if p.GetNetname():
+            count[p.GetNetname()] = count.get(p.GetNetname(), 0) + 1
+    power = {n.net for n in c.nets} | {p.net for p in c.pours} | {lp.sw_net for lp in c.loops if lp.sw_net}
+    out = {n for n in count if FB_RE.search(n)}
+    for b in c.blocks:
+        if b.kind != "mcu":
+            continue
+        refs = set(_members(b))
+        for f in ctx.fps:
+            if f.GetReference() in refs:
+                for p in f.Pads():
+                    n = p.GetNetname()
+                    if n and _near_switching(ctx, c, n):
+                        out.add(n)
+    return sorted(n for n in out if count.get(n, 0) >= 2 and n not in power and not GND_RE.search(n)
+                  and netroute.netclass_of(ctx, n) == "Default")
+
+
+# ---- keep-apart obstacles ------------------------------------------------------------------------------------------
+def _belongs(ctx, side, net):
+    if side.startswith("net:"):
+        return side[4:] == net
+    return any(p.GetNetname() == net and p.GetParentFootprint().GetReference() == side for p in ctx.pads)
+
+
+def _region(ctx, side, mm):
+    """Polygons covering a rule side (net copper or part courtyard) grown by mm."""
+    out = []
+    if side.startswith("net:"):
+        net = side[4:]
+        for t in ctx.items:
+            if not ctx.alive(t) or t.GetNetname() != net:
+                continue
+            if t.GetClass() == "PCB_TRACK":
+                out.append(_capsule(P(t.GetStart()), P(t.GetEnd()), pn.ToMM(t.GetWidth()) / 2 + mm))
+            elif t.GetClass() == "PCB_VIA":
+                c = P(t.GetPosition())
+                out.append(_capsule(c, c, pn.ToMM(t.GetWidth()) / 2 + mm))
+        out += [_inflated(_pad_poly(p), mm) for p in ctx.pads if p.GetNetname() == net]
+    else:
+        out += [_inflated(_courtyard(f), mm) for f in ctx.fps if f.GetReference() == side]
+    return out
+
+
+def keep_apart_obstacles(ctx, c, net):
+    obs = []
+    for k in c.keep_apart:
+        for mine, other in ((k.a, k.b), (k.b, k.a)):
+            if _belongs(ctx, mine, net) and not _belongs(ctx, other, net):
+                obs += _region(ctx, other, float(k.min_mm))
+    return obs
+
+
+def route_sensitive(ctx, c):
+    log = RouteLog()
+    allowed = netroute.copper_layers(ctx)
+    for net in sensitive_nets(ctx, c):
+        netroute.route_net(ctx, net, allowed, netroute.class_width(ctx, net), log,
+                           obstacles=keep_apart_obstacles(ctx, c, net))
+    return log

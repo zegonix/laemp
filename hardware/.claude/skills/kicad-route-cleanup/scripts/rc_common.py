@@ -330,10 +330,13 @@ def compress(pts):
     return out
 
 
-def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads=None, extent=None):
+def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads=None, extent=None,
+               extra_obstacles=None):
     """Grid A* from A to B for net/netclass on layer at track width W (mm): 0/45/90-degree moves, turn penalty,
     no acute turns. span is the expected path length (limits the search). extent: extra points (e.g. the trace
-    being replaced) to include in the search window (margin 3 mm around it; without it the margin is span/2). Returns the compressed, clearance-checked polyline
+    being replaced) to include in the search window (margin 3 mm around it; without it the margin is span/2).
+    extra_obstacles: optional list of SHAPE_POLY_SET regions (keep-apart areas) the track must stay out of (applies on
+    every layer; the track half-width is added). Returns the compressed, clearance-checked polyline
     [A, ..., B] or None."""
     import heapq
     r = W / 2.0; own = ctx.class_clr(netclass)
@@ -365,7 +368,10 @@ def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads
     for z in kos:
         o = pn.SHAPE_POLY_SET(z.Outline()); o.Inflate(MM(r + 0.01), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02))
         mark(o.BBox(), 0.0, lambda q, o=o: o.Contains(q))
-    need = ctx.edge_clr + r + 0.01
+    for z in (extra_obstacles or []):
+        o = pn.SHAPE_POLY_SET(z); o.Inflate(MM(r + 0.01), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02))
+        mark(o.BBox(), 0.0, lambda q, o=o: o.Contains(q))
+    need =ctx.edge_clr + r + 0.01
     for j in range(ny):
         y = y0 + j * grid
         for i in range(nx):
