@@ -1,0 +1,234 @@
+﻿"""Stage 5: Freerouting for the nets the earlier stages left open, and the clean-up of what it adds.
+
+patch_dsn   marks inner plane layers `(type power)` and drops their wire_keepouts (see references/freerouting.md).
+run         DSN export, Freerouting, SES import on a loaded BOARD. Locked copper of the earlier stages is exported as
+            `(type fix)` wiring, so Freerouting leaves it alone.
+post_clean  removes what Freerouting must not leave: tracks on plane layers, tracks and vias it added on pour nets,
+            and the dangling pieces the SES import leaves behind.
+"""
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+import pcbnew as pn  # noqa: E402
+from pcbkit import config, drc  # noqa: E402
+
+NOISE = re.compile(r"memory leak|image handler")
+DEFAULT_TIMEOUT_S = 900
+DANGLING = ("track_dangling", "via_dangling")
+POS_TOL_MM = 0.05
+
+
+# ---- DSN patching ------------------------------------------------------------------------------------------------
+def _skip_string(t, i):
+    """t[i] is a double quote: index after the closing quote."""
+    j = t.find('"', i + 1)
+    return len(t) if j < 0 else j + 1
+
+
+def _close_of(t, i):
+    """Index of the ')' that closes the '(' at t[i] (double-quoted strings are skipped)."""
+    depth = 0
+    while i < len(t):
+        ch = t[i]
+        if ch == '"':
+            i = _skip_string(t, i)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise ValueError("unbalanced parentheses in DSN")
+
+
+def patch_dsn(src, dst, plane_layers):
+    """Write dst = src with every layer of `plane_layers` typed `power` and every wire_keepout on those layers removed.
+    Other keepouts stay: a rule area that also forbids vias or fills is a real obstacle, only the 'no tracks' area
+    (exported as wire_keepout) would make Freerouting refuse vias through a plane layer as well."""
+    text = Path(src).read_text(encoding="utf-8")
+    planes = set(plane_layers)
+    for name in planes:
+        q = re.escape(name)
+        text = re.sub(r'\(layer\s+"?%s"?\s*\(type\s+\w+\)' % q, "(layer %s (type power)" % name, text)
+    out, i = [], 0
+    for m in re.finditer(r"\(wire_keepout\b", text):
+        if m.start() < i:
+            continue
+        end = _close_of(text, m.start())
+        body = text[m.start():end + 1]
+        poly = re.search(r'\((?:polygon|rect|path|circle)\s+"?([^\s")]+)"?', body)
+        if poly and poly.group(1) in planes:
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            cut_from = line_start if not text[line_start:m.start()].strip() else m.start()
+            nl = text.find("\n", end)
+            cut_to = nl + 1 if nl >= 0 and not text[end + 1:nl].strip() else end + 1
+            out.append(text[i:cut_from])
+            i = cut_to
+    out.append(text[i:])
+    Path(dst).write_text("".join(out), encoding="utf-8")
+
+
+# ---- Freerouting -------------------------------------------------------------------------------------------------
+def _filtered(*streams):
+    return "\n".join(l for s in streams for l in (s or "").splitlines() if not NOISE.search(l))
+
+
+def unrouted_count(board):
+    board.BuildConnectivity()
+    return int(board.GetConnectivity().GetUnconnectedCount(True))
+
+
+def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S):
+    """Export `board` (a loaded BOARD) as DSN, route with Freerouting and import the SES into the same BOARD.
+    Raises pcbkit.config.ToolMissing when Freerouting is not installed and RuntimeError when it fails or times out.
+    Returns {"unrouted": ratsnest links left (zones as filled), "log": Freerouting output without KiCad noise}."""
+    exe = config.freerouting_exe()
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    raw, dsn, ses = work / "raw.dsn", work / "in.dsn", work / "out.ses"
+    ses.unlink(missing_ok=True)
+    if not pn.ExportSpecctraDSN(board, str(raw)):
+        raise RuntimeError("DSN export failed")
+    patch_dsn(raw, dsn, plane_layers)
+    cmd = [str(exe), "-de", str(dsn), "-do", str(ses), "-mp", str(int(passes)), "-mt", "1"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError("Freerouting timed out after %s s" % timeout) from e
+    log = _filtered(proc.stdout, proc.stderr)
+    if not ses.is_file():
+        raise RuntimeError("Freerouting wrote no session file (exit %s): %s" % (proc.returncode, log[-800:]))
+    if not pn.ImportSpecctraSES(board, str(ses)):
+        raise RuntimeError("SES import failed")
+    return {"unrouted": unrouted_count(board), "log": log}
+
+
+# ---- post clean --------------------------------------------------------------------------------------------------
+def _save_keep_project(board, path):
+    """pcbnew.SaveBoard rewrites the .kicad_pro (dropping net classes): put ours back."""
+    pro = Path(path).with_suffix(".kicad_pro")
+    keep = pro.read_bytes() if pro.is_file() else None
+    pn.SaveBoard(str(path), board)
+    if keep is not None:
+        pro.write_bytes(keep)
+
+
+def _refill(board):
+    board.BuildConnectivity()
+    pn.ZONE_FILLER(board).Fill(board.Zones())
+    board.BuildConnectivity()
+
+
+def _is_via(t):
+    return t.GetClass() == "PCB_VIA"
+
+
+def _remove_pour_net_items(board, nets):
+    """Remove the unlocked tracks and vias of each pour net unless that leaves more of the board unconnected (the zone
+    fills count as connections). Returns (items removed, nets restored)."""
+    removed, restored = 0, []
+    if not nets:
+        return removed, restored
+    _refill(board)
+    for net in sorted(nets):
+        mine = [t for t in board.Tracks() if t.GetNetname() == net and not t.IsLocked()]
+        if not mine:
+            continue
+        before = unrouted_count(board)
+        for t in mine:
+            board.Remove(t)
+        _refill(board)
+        if unrouted_count(board) > before:
+            for t in mine:
+                board.Add(t)
+            _refill(board)
+            restored.append(net)
+        else:
+            removed += len(mine)
+    return removed, restored
+
+
+def _dangling_items(report):
+    """[(net, (x, y))] of the DRC's dangling track and via items."""
+    out = []
+    for v in report.get("violations", []):
+        if v.get("type") not in DANGLING:
+            continue
+        for it in v.get("items") or []:
+            pos = it.get("pos") or {}
+            m = re.search(r"\[([^\]]*)\]", it.get("description", ""))
+            if "x" in pos and "y" in pos:
+                out.append((m.group(1) if m else None, (float(pos["x"]), float(pos["y"]))))
+    return out
+
+
+def _at(t, net, pos):
+    if net is not None and t.GetNetname() != net:
+        return False
+    pts = [(pn.ToMM(t.GetPosition().x), pn.ToMM(t.GetPosition().y))] if _is_via(t) else \
+        [(pn.ToMM(p.x), pn.ToMM(p.y)) for p in (t.GetStart(), t.GetEnd())]
+    return any(abs(x - pos[0]) <= POS_TOL_MM and abs(y - pos[1]) <= POS_TOL_MM for x, y in pts)
+
+
+def _free_end(board, t, others):
+    """True when an end of track `t` touches no pad, via or other track of its net (a stub's loose end)."""
+    for p in (t.GetStart(), t.GetEnd()):
+        if any(f_pad.IsOnLayer(t.GetLayer()) and f_pad.GetNetname() == t.GetNetname() and f_pad.HitTest(p, 0)
+               for f in board.GetFootprints() for f_pad in f.Pads()):
+            continue
+        if any(o is not t and o.GetNetname() == t.GetNetname() and
+               ((_is_via(o) and (o.GetPosition() - p).EuclideanNorm() <= pn.FromMM(POS_TOL_MM)) or
+                (not _is_via(o) and o.GetLayer() == t.GetLayer() and
+                 any((q - p).EuclideanNorm() <= pn.FromMM(POS_TOL_MM) for q in (o.GetStart(), o.GetEnd()))))
+               for o in others):
+            continue
+        return True
+    return False
+
+
+def post_clean(board_path, c, plane_layers, max_rounds=5):
+    """Clean the board file in place (see the module docstring). Locked copper is never removed, so the stages'
+    tracks and the thermal/stitching vias stay. Returns counts: plane_tracks_removed, pour_items_removed,
+    restored_nets (pour nets whose Freerouting copper had to stay because the net would open), dangling_removed,
+    dangling_left, rounds."""
+    board_path = Path(board_path)
+    planes = set(plane_layers)
+    pour_nets = {p.net for p in c.pours}
+    board = pn.LoadBoard(str(board_path))
+    stray = [t for t in board.Tracks() if not _is_via(t) and not t.IsLocked() and t.GetLayerName() in planes]
+    for t in stray:
+        board.Remove(t)
+    pour_removed, restored = _remove_pour_net_items(board, pour_nets)
+    _save_keep_project(board, board_path)
+    res = {"plane_tracks_removed": len(stray), "pour_items_removed": pour_removed, "restored_nets": restored,
+           "dangling_removed": 0, "dangling_left": 0, "rounds": 0}
+    with tempfile.TemporaryDirectory(prefix="route-clean-") as tmp:
+        for rnd in range(max_rounds + 1):
+            report = drc.run_drc(board_path, Path(tmp) / "drc.json", parity=False)
+            found = _dangling_items(report)
+            res["dangling_left"] = len(found)
+            if not found or rnd == max_rounds:
+                break
+            board = pn.LoadBoard(str(board_path))
+            gone = 0
+            everything = list(board.Tracks())
+            hit = [t for t in everything if not t.IsLocked() and any(_at(t, net, pos) for net, pos in found)]
+            # a via is dangling only on its own; a track only when it has a loose end (the DRC position can also be
+            # the shared end of a good track that a stub hangs on)
+            doomed = [t for t in hit if _is_via(t) or _free_end(board, t, everything)]
+            for t in doomed:
+                board.Remove(t)
+                gone += 1
+            if not gone:
+                break                                   # only locked items are left: nothing more we may remove
+            _save_keep_project(board, board_path)
+            res["dangling_removed"] += gone
+            res["rounds"] = rnd + 1
+    return res

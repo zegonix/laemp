@@ -14,7 +14,8 @@ class ToolMissing(Exception):
 
 def _resolve(name, env, defaults):
     tried = []
-    cands = ([os.environ[env]] if os.environ.get(env) else []) + list(defaults)
+    # an override that is set but missing is an error: silently running another install would hide the typo
+    cands = [os.environ[env]] if os.environ.get(env) else list(defaults)
     for c in cands:
         tried.append(str(c))
         if Path(c).is_file():

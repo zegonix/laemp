@@ -30,22 +30,8 @@ Don't move parts whose position is a design decision: connectors, mounting holes
 
 ## Freerouting on a board with inner plane layers
 
-Learned on laemp's 4-layer conversion:
-
-- **Mark a plane layer as `power` in the DSN** (`(layer In1.Cu (type power))`) instead of covering it with a
-  "no tracks" rule area. KiCad exports such a rule area as `wire_keepout`, and Freerouting then also refuses
-  vias through that layer: almost nothing routes (26 of 32 connections stayed open). With `type power` it
-  routed all but two.
-- **Freerouting adds tracks to zone nets.** It doesn't count zone fills as connections, so it may "connect"
-  +15V or +5V with traces, including on inner layers. After import, list tracks per layer and net, remove
-  any it added to zone nets (check with DRC that nothing becomes unconnected), and remove the vias that
-  served only those tracks.
-- **SES import leaves overlapping leftovers.** Pieces of the old path (necks, short stubs) end up lying on
-  the new track. DRC reports them as `track_dangling` / `via_dangling`, and removing one can expose the
-  next. Remove by the DRC-reported position and re-run DRC until none are left.
-- **Rip up partners together.** When a net can't be routed, its old route often collides with the new route
-  of a neighbour that took its corridor. Putting back both old routes (from the pre-rip-up copy) is a valid
-  fallback.
+Moved to `pcb-route/references/freerouting.md` (plane layers as `power`, zone-net tracks, dangling leftovers,
+ripping up partners together).
 
 If the reroute leaves nets unrouted, hand-route them with checked segments (`Ctx.path_clear`) or give up on
 the move. Never add copper that has not passed a clearance check; that is how shorts got in on laemp.
