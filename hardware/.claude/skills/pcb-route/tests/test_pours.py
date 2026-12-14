@@ -181,11 +181,11 @@ class PourTests(unittest.TestCase):
             self.assertFalse(any(p.HitTest(v.GetPosition(), int(pcbnew.FromMM(0.3 + 0.2 - 0.01))) for p in pads))
 
     # ---- outline algorithm -------------------------------------------------------------------------------------
-    def rboard(self, name, positions):
+    def rboard(self, name, positions, both=False):
         """Empty 50x50 board with one 0603 resistor (GND on pad 1) per (ref, x, y)."""
         path = testing.make_board(self.tmp / name)
         for ref, x, y in positions:
-            testing.add_fp(path, ref, "Resistor_SMD", "R_0603_1608Metric", (x, y), nets={"1": "GND", "2": "N_" + ref})
+            testing.add_fp(path, ref, "Resistor_SMD", "R_0603_1608Metric", (x, y), nets={"1": "GND", "2": "GND" if both else "N_" + ref})
         return path
 
     @staticmethod
@@ -237,6 +237,20 @@ class PourTests(unittest.TestCase):
             self.assertEqual(o.OutlineCount(), 1)
             self.assertTrue(o.Contains(self.pt(25, 25 + h - 0.05)) and o.Contains(self.pt(25, 25 - h + 0.05)))
             self.assertFalse(o.Contains(self.pt(25, 25 + h + 0.05)) or o.Contains(self.pt(25, 25 - h - 0.05)))
+
+    def test_large_neck_on_thermal_relief_pads_passes_without_neck_note(self):     # ruling R12
+        for neck in (1.0, 1.2):
+            path = self.rboard("neck%g" % neck, [("R1", 10, 25), ("R2", 40, 25)], both=True)
+            b = pcbnew.LoadBoard(str(path))
+            c = _fx.cons(blocks=self.blocks(("BA", "R1"), ("BB", "R2")),
+                         pours=[gnd_rule(["F.Cu"], ["BA", "BB"], neck)])
+            zones = pours.make_pours(b, c)
+            self.assertEqual(pours.notes, [])
+            self.assertLessEqual(pours.widenings[zones[0].GetZoneName()], pours.MAX_WIDEN)
+            self.assertEqual(zones[0].GetPadConnection(), pcbnew.ZONE_CONNECTION_THERMAL)
+            save_keep_project(b, path)
+            res = gate_pours.check_pours(gatectx.GateCtx(path), c)
+            self.assertTrue(res.passed, [o.detail for o in res.offenders])
 
     def test_outline_clipped_inside_board_edge_clearance(self):
         path = self.rboard("edge", [("R1", 1.5, 25)])          # hull would reach x < 0

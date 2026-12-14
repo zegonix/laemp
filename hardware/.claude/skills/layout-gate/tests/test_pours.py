@@ -119,6 +119,29 @@ class PourTests(unittest.TestCase):
         r = pours.check_pours(g, self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], True, 1, _fx.SRC)))
         self.assertTrue(r.passed, r.offenders)
 
+    def thermal_dumbbell(self, bridge):
+        board = self.mk()
+        hdr = ("Connector_PinHeader_2.54mm", "PinHeader_1x02_P2.54mm_Vertical")
+        testing.add_fp(board, "J1", *hdr, (10, 10), nets={"1": "VOUT"})
+        testing.add_fp(board, "J2", *hdr, (30, 10), nets={"1": "VOUT"})
+        _fx.add_real_zone(board, "VOUT", "F.Cu", dumbbell(bridge), "THERMAL")
+        g = gatectx.GateCtx(board)
+        fill = [z for z in g.rc.zones][0].GetFilledPolysList(g.layer_id("F.Cu"))
+        return g, fill, g.pads_of_net("VOUT")
+
+    def test_neck_ok_thermal_pads_wide_body_r12(self):
+        # neck 1.0 mm, thermal-relief THT pads whose spokes (0.5 mm) vanish in the deflated fill: the body decides
+        g, fill, pads = self.thermal_dumbbell(2.0)
+        self.assertFalse(fill.Contains(pads[0].GetPosition()))
+        self.assertTrue(pours.neck_ok(fill, pads, 1.0))
+        r = pours.check_pours(g, self.cons(PourRule("VOUT", ["F.Cu"], 1.0, [], False, 1, _fx.SRC)))
+        self.assertTrue(r.passed, r.offenders)
+
+    def test_neck_ok_thermal_pads_narrow_body_still_fails(self):
+        g, fill, pads = self.thermal_dumbbell(0.6)
+        self.assertFalse(pours.neck_ok(fill, pads, 1.0))
+        self.assertTrue(pours.neck_ok(fill, pads, 0.4))
+
     def test_pad_outside_thermal_zone_not_covered(self):
         board = self.thermal_board()
         r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], False, 1, _fx.SRC)))

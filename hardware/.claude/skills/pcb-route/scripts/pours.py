@@ -133,7 +133,7 @@ def _fed_pads(board, c, rule):
     return [p for p in pads if p.GetParentFootprint().GetReference() in refs]
 
 
-def _hull(board, c, rule, lid):
+def _hull(board, c, rule, lid, extra_mm=0.0):
     """Union of every fed member's courtyard (on the part's own side, whatever the pour layer: a pour under or over
     the block is wanted too), inflated."""
     refs = _fed_refs(c, rule)
@@ -142,7 +142,7 @@ def _hull(board, c, rule, lid):
         if fp.GetReference() not in refs:
             continue
         cy = _courtyard(fp)
-        cy.Inflate(_nm(HULL_MARGIN_MM), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, _nm(0.02))
+        cy.Inflate(_nm(HULL_MARGIN_MM + extra_mm), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, _nm(0.02))
         hull.BooleanAdd(cy)
     return hull
 
@@ -158,7 +158,7 @@ def _keepouts(board, lid):
 def build_outline(board, c, rule, lid, area, extra_mm=0.0):
     """Pour outline for one rule on one layer (see the module docstring); an empty set when nothing is left."""
     if rule.feeds_blocks:
-        poly = _hull(board, c, rule, lid)
+        poly = _hull(board, c, rule, lid, extra_mm)
         n = poly.OutlineCount()
         if n == 0:
             return poly

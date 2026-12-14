@@ -26,9 +26,37 @@ def _touches(a, b):
     return inter.OutlineCount() > 0
 
 
+def _relief_gap_mm(pad, lid):
+    """Thermal-relief gap (mm) between `pad` and the fill of its zone on layer `lid`; 0 when the pad is joined solid,
+    not joined, or no zone of its net is found. A pad's own gap override wins over the zone's gap."""
+    board = pad.GetParentFootprint().GetBoard() if pad.GetParentFootprint() is not None else None
+    if board is None:
+        return 0.0
+    zone = None
+    for z in board.Zones():
+        if not z.GetIsRuleArea() and z.GetNetname() == pad.GetNetname() and z.IsOnLayer(lid):
+            zone = z
+            break
+    if zone is None:
+        return 0.0
+    conn = pad.GetLocalZoneConnection()
+    if conn == pn.ZONE_CONNECTION_INHERITED:
+        conn = zone.GetPadConnection()
+    thermal = conn == pn.ZONE_CONNECTION_THERMAL or (
+        conn == pn.ZONE_CONNECTION_THT_THERMAL and pad.GetAttribute() == pn.PAD_ATTRIB_PTH)
+    if not thermal:
+        return 0.0
+    over = pad.GetLocalThermalGapOverride()
+    if over is not None and not isinstance(over, bool) and int(over) > 0:
+        return pn.ToMM(int(over))
+    return pn.ToMM(zone.GetThermalReliefGap())
+
+
 def neck_ok(zone_poly, pads, width_mm):
     """True when all `pads` are joined by copper at least `width_mm` wide: deflate the fill by width/2 - 0.01 mm and
-    require every pad centre to lie in the same outline of the result."""
+    require every pad to touch the same outline of the result. The neck is a property of the pour body, not of the
+    thermal spokes (ruling R12): a thermally relieved pad is matched with its copper grown by the zone's relief gap
+    as well as width/2 + 0.05 mm; a pad joined solid keeps width/2 + 0.05."""
     p = pn.SHAPE_POLY_SET(zone_poly)
     amount = width_mm / 2.0 - 0.01
     if amount > 0:
@@ -38,7 +66,7 @@ def neck_ok(zone_poly, pads, width_mm):
     for pad in pads:
         # thermal-relief pads sit in a hole of the fill, joined by spokes: a pad belongs to the outline its copper
         # (grown by half the neck width, which is what the deflation took off the spoke ends) touches
-        near = _pad_poly(pad, pad.GetLayer(), width_mm / 2.0 + 0.05)
+        near = _pad_poly(pad, pad.GetLayer(), _relief_gap_mm(pad, pad.GetLayer()) + width_mm / 2.0 + 0.05)
         hit = [i for i in range(p.OutlineCount()) if _touches(p.UnitSet(i), near)]
         if not hit:
             return False
