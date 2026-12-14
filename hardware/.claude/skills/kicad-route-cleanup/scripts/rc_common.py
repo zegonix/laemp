@@ -313,3 +313,129 @@ def set_track_points(t, a, c):
 def pad_min_dim(p, layer):
     s = p.GetSize(layer)
     return min(U(s.x), U(s.y))
+
+
+DIRS = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
+
+
+def compress(pts):
+    out = [pts[0]]
+    for p in pts[1:]:
+        if dist(out[-1], p) < 1e-6:
+            continue
+        if len(out) >= 2 and turn_deg(out[-2], out[-1], p) < 0.5:
+            out[-1] = p
+        else:
+            out.append(p)
+    return out
+
+
+def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads=None, extent=None):
+    """Grid A* from A to B for net/netclass on layer at track width W (mm): 0/45/90-degree moves, turn penalty,
+    no acute turns. span is the expected path length (limits the search). extent: extra points (e.g. the trace
+    being replaced) to include in the search window (margin 3 mm around it; without it the margin is span/2). Returns the compressed, clearance-checked polyline
+    [A, ..., B] or None."""
+    import heapq
+    r = W / 2.0; own = ctx.class_clr(netclass)
+    xs = [p[0] for p in (extent or [])] + [A[0], B[0]]; ys = [p[1] for p in (extent or [])] + [A[1], B[1]]
+    m = 3.0 if extent else max(3.0, span / 2.0)          # no extent given: let the search detour around obstacles
+    x0, y0, x1, y1 = min(xs) - m, min(ys) - m, max(xs) + m, max(ys) + m
+    nx, ny = int((x1 - x0) / grid) + 2, int((y1 - y0) / grid) + 2
+    if nx * ny > 600000:
+        return None
+    blocked = bytearray(nx * ny)
+    pads, trks, kos = ctx.neighbours([(x0, y0), (x1, y1)], net, layer, r)
+
+    def mark(bb, cl_mm, hit):
+        bx0, by0 = U(bb.GetLeft()) - cl_mm, U(bb.GetTop()) - cl_mm
+        bx1, by1 = U(bb.GetRight()) + cl_mm, U(bb.GetBottom()) + cl_mm
+        i0, i1 = max(0, int((bx0 - x0) / grid)), min(nx - 1, int((bx1 - x0) / grid) + 1)
+        j0, j1 = max(0, int((by0 - y0) / grid)), min(ny - 1, int((by1 - y0) / grid) + 1)
+        for j in range(j0, j1 + 1):
+            y = y0 + j * grid; row = j * nx
+            for i in range(i0, i1 + 1):
+                if not blocked[row + i] and hit(V(x0 + i * grid, y)):
+                    blocked[row + i] = 1
+    for p in pads:
+        cl = r + max(own, ctx.class_clr(p.GetNetClassName())) + 0.01
+        mark(p.GetBoundingBox(), cl, lambda q, p=p, c=MM(cl): p.HitTest(q, c))
+    for t in trks:
+        cl = r + max(own, ctx.class_clr(t.GetNetClassName())) + 0.01
+        mark(t.GetBoundingBox(), cl, lambda q, t=t, c=MM(cl): t.HitTest(q, c))
+    for z in kos:
+        o = pn.SHAPE_POLY_SET(z.Outline()); o.Inflate(MM(r + 0.01), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02))
+        mark(o.BBox(), 0.0, lambda q, o=o: o.Contains(q))
+    need = ctx.edge_clr + r + 0.01
+    for j in range(ny):
+        y = y0 + j * grid
+        for i in range(nx):
+            x = x0 + i * grid
+            if not blocked[j * nx + i] and (not ctx.outline.Contains(V(x, y)) or
+                                            any(seg_point_dist(a, c, (x, y)) < need for a, c in ctx.edge_segs)):
+                blocked[j * nx + i] = 1
+
+    def node_near(P0):
+        ci, cj = int(round((P0[0] - x0) / grid)), int(round((P0[1] - y0) / grid))
+        best = None
+        for rad in range(0, 12):
+            for j in range(cj - rad, cj + rad + 1):
+                for i in range(ci - rad, ci + rad + 1):
+                    if max(abs(i - ci), abs(j - cj)) != rad or not (0 <= i < nx and 0 <= j < ny) or blocked[j * nx + i]:
+                        continue
+                    q = (x0 + i * grid, y0 + j * grid)
+                    if ctx.path_clear([P0, q], net, netclass, layer, W, step=0.05, skip_pads=skip_pads):
+                        d = dist(P0, q)
+                        if best is None or d < best[0]:
+                            best = (d, i, j)
+            if best:
+                return best[1], best[2]
+        return None
+    s, e = node_near(A), node_near(B)
+    if not s or not e:
+        return None
+    si, sj = s; ei, ej = e
+    turn_cost = (0.0, 0.15, 0.5, 9e9, 9e9)               # 0, 45, 90 degrees; 135/180 forbidden
+
+    def h(i, j):
+        dx, dy = abs(i - ei), abs(j - ej)
+        return grid * (max(dx, dy) + (2 ** 0.5 - 1) * min(dx, dy))
+    start = (si, sj, -1)
+    gs = {start: 0.0}; prev = {}
+    heap = [(h(si, sj), 0.0, start)]
+    limit = max(1.6 * span, span + 5.0) + 2.0
+    expanded = 0
+    while heap:
+        f_, gc, st = heapq.heappop(heap)
+        i, j, d = st
+        if gc > gs.get(st, 9e9) + 1e-9:
+            continue
+        if (i, j) == (ei, ej):
+            path = []
+            while st in prev or st == start:
+                path.append((x0 + st[0] * grid, y0 + st[1] * grid))
+                if st == start:
+                    break
+                st = prev[st]
+            path.reverse()
+            return compress([A] + path + [B])
+        expanded += 1
+        if expanded > 400000 or f_ > limit:
+            return None
+        for k, (di, dj) in enumerate(DIRS):
+            ni, nj = i + di, j + dj
+            if not (0 <= ni < nx and 0 <= nj < ny) or blocked[nj * nx + ni]:
+                continue
+            if di and dj and (blocked[j * nx + ni] or blocked[nj * nx + i]):
+                continue
+            tc = 0.0
+            if d >= 0:
+                diff = min((k - d) % 8, (d - k) % 8)
+                tc = turn_cost[diff]
+                if tc > 1e9:
+                    continue
+            ng = gc + grid * (1.41421356 if di and dj else 1.0) + tc
+            nst = (ni, nj, k)
+            if ng < gs.get(nst, 9e9) - 1e-9:
+                gs[nst] = ng; prev[nst] = st
+                heapq.heappush(heap, (ng + h(ni, nj), ng, nst))
+    return None
