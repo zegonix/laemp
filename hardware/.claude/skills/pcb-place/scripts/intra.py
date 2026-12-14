@@ -1,0 +1,208 @@
+"""In-block placement: anchor first, then switching-loop parts, keep-near parts, the remaining members.
+Deterministic: candidates are scanned in a fixed order and only a strictly lower cost replaces the best."""
+import math
+import sys
+
+sys.dont_write_bytecode = True
+
+import geom  # noqa: E402
+
+GRID_MM = 0.25
+SEARCH_MM = 8.0
+ROTATIONS = (0, 90, 180, 270)
+CONN_WEIGHT = 0.2
+MARGIN_MM = 1.0
+
+
+class PlacementError(Exception):
+    """A block could not be placed. `block` is its id; `unmet` lists keep-near parts, `unplaced` parts with no room."""
+
+    def __init__(self, message, block=None, unmet=(), unplaced=()):
+        super().__init__(message)
+        self.block, self.unmet, self.unplaced = block, list(unmet), list(unplaced)
+
+
+def _area(pts):
+    n = len(pts)
+    if n < 3:
+        return 0.0
+    return abs(0.5 * sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n)))
+
+
+class _Placer:
+    def __init__(self, board, block, obstacles):
+        self.block = block
+        self.fps = {f.GetReference(): f for f in board.GetFootprints()}
+        self.members = [block.anchor] + [m for m in block.members if m != block.anchor]
+        missing = [r for r in self.members if r not in self.fps]
+        if missing:
+            raise ValueError("block %s names part(s) not on the board: %s" % (block.id, ", ".join(missing)))
+        self.models = {}
+        self.poses = {}
+        self.pads = []                  # (ref, number, net, x, y) of placed parts
+        self.rects = []                 # courtyard rectangles of placed parts and obstacles
+        for o in obstacles:
+            self.rects.extend(geom.outline_rects(o))
+        n = int(SEARCH_MM / GRID_MM)
+        self.offsets = [(i * GRID_MM, j * GRID_MM) for i in range(-n, n + 1) for j in range(-n, n + 1)
+                        if math.hypot(i * GRID_MM, j * GRID_MM) <= SEARCH_MM + 1e-9]
+
+    def model(self, ref, rot):
+        key = (ref, rot)
+        if key not in self.models:
+            self.models[key] = geom.local_model(self.fps[ref], rot)
+        return self.models[key]
+
+    def commit(self, ref, x, y, rot):
+        rect, pads = self.model(ref, rot)
+        self.poses[ref] = (x, y, rot)
+        self.rects.append(rect.moved(x, y))
+        self.pads.extend((ref, num, net, px + x, py + y) for num, net, px, py in pads)
+
+    def pad_xy(self, ref, num):
+        for r, n, _net, x, y in self.pads:
+            if r == ref and n == str(num):
+                return (x, y)
+        return None
+
+    def conn_len(self, pads, x, y):
+        """Sum over the candidate's pads of the distance to the nearest placed pad on the same net."""
+        total = 0.0
+        for _num, net, px, py in pads:
+            if not net:
+                continue
+            best = min((math.hypot(px + x - qx, py + y - qy) for _r, _n, qnet, qx, qy in self.pads if qnet == net),
+                       default=None)
+            if best is not None:
+                total += best
+        return total
+
+    def search(self, ref, center, cost):
+        """Best (cost, x, y, rot) on the 0.25 mm grid within 8 mm of `center`; None if nothing fits."""
+        gx = round(center[0] / GRID_MM) * GRID_MM
+        gy = round(center[1] / GRID_MM) * GRID_MM
+        best = None
+        for rot in ROTATIONS:
+            rect, pads = self.model(ref, rot)
+            for ox, oy in self.offsets:
+                x, y = gx + ox, gy + oy
+                r = rect.moved(x, y)
+                if any(geom.overlaps(r, o) for o in self.rects):
+                    continue
+                c = cost(pads, x, y)
+                if best is None or c < best[0] - 1e-9:
+                    best = (c, x, y, rot)
+        return best
+
+    def put(self, ref, center, cost):
+        found = self.search(ref, center, cost)
+        if found is None:
+            raise PlacementError("no room for %s in block %s" % (ref, self.block.id), self.block.id, (), [ref])
+        _c, x, y, rot = found
+        self.commit(ref, x, y, rot)
+
+    def nearest_placed(self, pads):
+        """Position of the placed pad closest to the anchor that shares a net with `pads`; anchor position if none."""
+        nets = {net for _n, net, _x, _y in pads if net}
+        ax, ay, _ = self.poses[self.block.anchor]
+        hits = [(math.hypot(x - ax, y - ay), x, y) for _r, _n, net, x, y in self.pads if net in nets]
+        if hits:
+            _d, x, y = min(hits)
+            return (x, y)
+        return (ax, ay)
+
+
+def place_block(board, block, loops, near, anchor_pose, obstacles):
+    """Place the members of `block`. Returns {ref: (x, y, rotation)}: board coordinates when `anchor_pose` is given,
+    else block-local with the anchor at the origin. Raises PlacementError when a part has no room or a
+    keep-near distance cannot be met ("keep-near unmet: <ref>")."""
+    p = _Placer(board, block, obstacles)
+    p.commit(block.anchor, *(anchor_pose if anchor_pose is not None else (0.0, 0.0, 0.0)))
+    members = set(p.members)
+
+    # 2. loop parts, in loop order
+    for loop in loops:
+        for idx, (ref, _num) in enumerate(loop.pads):
+            if ref in p.poses or ref not in members:
+                continue
+            center = None
+            for j in list(range(idx - 1, -1, -1)) + list(range(idx + 1, len(loop.pads))):
+                center = p.pad_xy(*loop.pads[j])
+                if center is not None:
+                    break
+            if center is None:
+                center = p.poses[block.anchor][:2]
+
+            def cost(pads, x, y, loop=loop, ref=ref):
+                poly = []
+                for r, n in loop.pads:
+                    if r == ref:
+                        poly.extend((px + x, py + y) for num, _net, px, py in pads if num == str(n))
+                    else:
+                        xy = p.pad_xy(r, n)
+                        if xy is not None:
+                            poly.append(xy)
+                return _area(poly) + CONN_WEIGHT * p.conn_len(pads, x, y)
+
+            p.put(ref, center, cost)
+
+    # 3. keep-near parts (a part may carry several rules; its target must already be placed)
+    by_ref = {}
+    for k in near:
+        if k.ref in members:
+            by_ref.setdefault(k.ref, []).append(k)
+    pending = [r for r in p.members if r in by_ref and r not in p.poses]
+    while pending:
+        ready = [r for r in pending if all(k.to_ref in p.poses for k in by_ref[r])]
+        if not ready:
+            break
+        ref = ready[0]
+        rules = by_ref[ref]
+        targets = [p.pad_xy(k.to_ref, k.to_pad) for k in rules]
+        if any(t is None for t in targets):
+            bad = [k.to_ref + "." + k.to_pad for k, t in zip(rules, targets) if t is None]
+            raise ValueError("keep-near target pad not found: %s" % ", ".join(bad))
+        tnets = [next(net for r, n, net, _x, _y in p.pads if (r, n) == (k.to_ref, str(k.to_pad))) for k in rules]
+
+        def cost(pads, x, y, targets=targets, tnets=tnets):
+            total = 0.0
+            for t, tn in zip(targets, tnets):
+                ds = [math.hypot(px + x - t[0], py + y - t[1]) for _n, net, px, py in pads if net == tn]
+                ds = ds or [math.hypot(px + x - t[0], py + y - t[1]) for _n, _net, px, py in pads]
+                total += min(ds)
+            return total
+
+        p.put(ref, targets[0], cost)
+        pending.remove(ref)
+
+    # 4. everything else: minimise connection length
+    for ref in p.members:
+        if ref in p.poses:
+            continue
+        pads = p.model(ref, 0)[1]
+        p.put(ref, p.nearest_placed(pads), lambda pads, x, y: p.conn_len(pads, x, y))
+
+    unmet = []
+    for ref, rules in by_ref.items():
+        for k in rules:
+            t = p.pad_xy(k.to_ref, k.to_pad)
+            tnet = next(net for r, n, net, _x, _y in p.pads if (r, n) == (k.to_ref, str(k.to_pad)))
+            ds = [math.hypot(x - t[0], y - t[1]) for r, _n, net, x, y in p.pads if r == ref and net == tnet]
+            if not ds or min(ds) > k.max_mm + 1e-9:
+                unmet.append(ref)
+                break
+    if unmet:
+        raise PlacementError("keep-near unmet: " + ", ".join(unmet), block.id, unmet)
+    return dict(p.poses)
+
+
+def block_outline(board, poses):
+    """Union of the courtyards of the placed parts plus a 1.0 mm margin."""
+    fps = {f.GetReference(): f for f in board.GetFootprints()}
+    out = None
+    for ref, (x, y, rot) in poses.items():
+        r = geom.local_model(fps[ref], rot)[0].moved(x, y)
+        out = r if out is None else out.union(r)
+    if out is None:
+        raise ValueError("no parts to outline")
+    return out.grown(MARGIN_MM)
