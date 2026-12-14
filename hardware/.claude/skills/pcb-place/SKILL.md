@@ -21,7 +21,8 @@ $py = "C:\Program Files\KiCad\10.0\bin\python.exe"     # or env PCBKIT_KICAD_PY
    `layout-constraints` if not). Check for `~*.lck` in the project folder: KiCad must be closed before anything is
    applied to the project later.
 2. **Locks.** Locked footprints never move and anchor the placement. List the locked parts of the board and the
-   proposed ones (`locks.propose_locks`: connectors, holes, fiducials, test points, the constraints' `fixed` parts,
+   proposed ones (running `place.py` with no `--lock` on a board with no locked part prints the proposals and exits 3;
+   they come from `locks.propose_locks`: connectors, holes, fiducials, test points, the constraints' `fixed` parts,
    modules with an antenna keepout). **Show the list to the user and wait for a yes** (or their changes) before
    locking anything. `--lock` locks the agreed parts on the scratch copy only; locking them in the project itself is
    a separate step the user approves (`locks.apply_locks` backs the board up first).
@@ -66,7 +67,8 @@ placed in itself (names the block and part); free space, enlarge the board or lo
   `placement.md` lists them as "cross-block, checked by gate". Fix them by editing the rule or locking the target.
 - **Block side.** `Block.side` `B` flips the block's parts to the bottom (locked parts are never flipped); otherwise
   parts keep their side.
-- Parts that are in no block and not locked stay where they were; `placement.md` counts them.
+- Parts that are in no block and not locked stay where they were and are obstacles for every block; `placement.md` counts them. A part listed in two blocks is an
+  error (exit 2).
 
 ## Gotchas
 

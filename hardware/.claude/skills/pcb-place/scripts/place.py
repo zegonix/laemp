@@ -11,6 +11,8 @@ import argparse  # noqa: E402
 import itertools  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
 from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -149,7 +151,14 @@ class Plan:
 
 
 def arrange(board, c, scratch, seed):
-    """Run intra and inter placement on the in-memory `board`. Returns (final poses {ref: (x, y, rot)}, plans)."""
+    """Run intra and inter placement on the in-memory `board`. Returns (final poses {ref: (x, y, rot)}, plans, block_of,
+    ids of the keep-near rules enforced by intra)."""
+    seen = {}
+    for blk in c.blocks:
+        for r in dict.fromkeys([blk.anchor] + list(blk.members)):
+            if r in seen:
+                raise ValueError("part %s is listed in two blocks (%s and %s)" % (r, seen[r], blk.id))
+            seen[r] = blk.id
     fps = {f.GetReference(): f for f in board.GetFootprints()}
     block_of = {}
     for blk in c.blocks:
@@ -161,8 +170,10 @@ def arrange(board, c, scratch, seed):
         free = [m for m in dict.fromkeys(blk.members) if m != blk.anchor and not fps[m].IsLocked()]
         plans.append(Plan(blk, replace(blk, members=[blk.anchor] + free), fps[blk.anchor].IsLocked()))
 
-    locked_fps = [f for f in board.GetFootprints() if f.IsLocked()]
-    placed_rects = []                      # courtyards of already placed members of pinned blocks
+    # parts this run does not place (locked, or in no block) stay where they are: obstacles for everything else
+    locked_fps = [f for f in board.GetFootprints() if f.IsLocked() or f.GetReference() not in block_of]
+    enforced = set()                       # id() of the keep-near rules handed to intra
+    placed_rects = []                    # courtyards of already placed members of pinned blocks
     for pl in sorted(plans, key=lambda p: not p.pinned):
         blk, eff = pl.blk, pl.eff
         members = set(eff.members)
@@ -171,6 +182,7 @@ def arrange(board, c, scratch, seed):
             if pl.pinned:
                 # target in the block or locked (ruling R10); a locked non-anchor member is an obstacle and a target (R11)
                 near = [k for k in c.keep_near if k.ref in members and (k.to_ref in members or fps[k.to_ref].IsLocked())]
+                enforced.update(id(k) for k in near)
                 obstacles = [geom.courtyard(f) for f in locked_fps if f.GetReference() not in members]
                 obstacles += [_rect_poly(r) for r in placed_rects]
                 pl.poses = intra.place_block(board, eff, loops, near, _pose(fps[blk.anchor]), obstacles)
@@ -180,6 +192,7 @@ def arrange(board, c, scratch, seed):
             else:
                 # the block-local frame cannot honour a keep-near target outside the block, those are checked by the gate
                 near = [k for k in c.keep_near if k.ref in members and k.to_ref in members]
+                enforced.update(id(k) for k in near)
                 pl.poses = intra.place_block(board, eff, loops, near, None, [])
                 pl.geom = inter.BlockGeom(blk.id, intra.block_outline(board, pl.poses), False, (0.0, 0.0, 0.0))
         except intra.PlacementError as e:
@@ -208,7 +221,7 @@ def arrange(board, c, scratch, seed):
         for ref, (x, y, rot) in pl.poses.items():
             rx, ry = _rot_point(x, y, brot)
             final[ref] = (bx + rx, by + ry, rot + brot)
-    return final, plans, block_of
+    return final, plans, block_of, enforced
 
 
 def apply_poses(board, final):
@@ -244,7 +257,7 @@ def _mst_len(pts):
     return total
 
 
-def report_md(board_name, cfile, scratch, c, results, block_of, moved, locked, unassigned, seed):
+def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved, locked, unassigned, seed):
     g = gatectx.GateCtx(scratch)
     L = ["# Placement report", "", "- Board: `%s`" % board_name, "- Constraints: `%s`" % cfile,
          "- Seed: %d" % seed,
@@ -284,8 +297,14 @@ def report_md(board_name, cfile, scratch, c, results, block_of, moved, locked, u
         except (KeyError, ValueError, AttributeError):
             L.append("| %s | %s.%s | - | %g | NO | target or pads missing |" % (k.ref, k.to_ref, k.to_pad, k.max_mm))
             continue
-        cross = block_of.get(k.ref) != block_of.get(k.to_ref)
-        note = "cross-block, checked by gate" if cross else ""
+        if id(k) in enforced:
+            note = ""
+        elif k.ref not in block_of and k.to_ref not in block_of:
+            note = "neither part is in a block, checked by gate"
+        elif block_of.get(k.ref) != block_of.get(k.to_ref):
+            note = "cross-block, checked by gate"
+        else:
+            note = "not enforced by the placer (target locked), checked by gate"
         L.append("| %s | %s.%s | %.2f | %g | %s | %s |" % (k.ref, k.to_ref, k.to_pad, d, k.max_mm,
                                                            "yes" if d <= k.max_mm else "NO", note))
     if not c.keep_near:
@@ -339,7 +358,7 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     before = {f.GetReference(): _pose(f) for f in b.GetFootprints()}
     strip.strip_copper(b)
     apply_sides(b, c)
-    final, plans, block_of = arrange(b, c, scratch, seed)
+    final, plans, block_of, enforced = arrange(b, c, scratch, seed)
     apply_poses(b, final)
     _save(b, scratch)
 
@@ -348,7 +367,7 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     moved = sum(1 for r, (p, lk) in after.items() if not lk and any(abs(a - b_) > 1e-4 for a, b_ in zip(p, before[r])))
     locked = sum(1 for _p, lk in after.values() if lk)
     unassigned = sum(1 for r in after if r not in block_of)
-    (work / "placement.md").write_text(report_md(board.name, cfile, scratch, c, results, block_of, moved, locked, unassigned, seed),
+    (work / "placement.md").write_text(report_md(board.name, cfile, scratch, c, results, block_of, enforced, moved, locked, unassigned, seed),
                                        encoding="utf-8")
     render_blocks.render(scratch, c, work / "top.png", "top")
     render_blocks.render(scratch, c, work / "bottom.png", "bottom")
@@ -383,5 +402,35 @@ def main(argv=None):
         return 2
 
 
+NOISE = re.compile(r"memory leak|image handler")
+
+
+def main_filtered(argv=None):
+    """main() with KiCad's native noise lines removed from stdout/stderr (they are written below Python's streams,
+    so the file descriptors are captured and replayed through a filter)."""
+    import tempfile
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved = {fd: os.dup(fd) for fd in (1, 2)}
+    tmp = {fd: tempfile.TemporaryFile() for fd in (1, 2)}
+    try:
+        for fd, f in tmp.items():
+            os.dup2(f.fileno(), fd)
+        rc = main(argv)
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        for fd, orig in saved.items():
+            os.dup2(orig, fd)
+            os.close(orig)
+    for fd, f in tmp.items():
+        f.seek(0)
+        text = f.read().decode("utf-8", "replace")
+        f.close()
+        out = "".join(ln for ln in text.splitlines(True) if not NOISE.search(ln))
+        (sys.stdout if fd == 1 else sys.stderr).write(out)
+    return rc
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main_filtered())

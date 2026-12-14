@@ -69,7 +69,7 @@ def _ov(a, b):
 
 class _Area:
     """Containment test of a rectangle in a SHAPE_POLY_SET: bounding-box compare for a plain rectangle, else a
-    summed-area table of cells whose centre is outside the polygon (conservative by up to one cell)."""
+    summed-area table of cells whose centre is outside the polygon (the fit test is off by up to one cell at the outline)."""
 
     def __init__(self, poly):
         if poly.OutlineCount() == 0:

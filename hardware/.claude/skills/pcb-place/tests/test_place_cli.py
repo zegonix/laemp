@@ -11,6 +11,7 @@ sys.dont_write_bytecode = True
 
 import pcbnew as pn  # noqa: E402
 import gate  # noqa: E402
+import geom  # noqa: E402
 import place  # noqa: E402
 from pcbkit import config, constraints as cons, safewrite, testing  # noqa: E402
 from pcbkit.constraints import Block, KeepApart, KeepNear, Loop, NetRule, Source  # noqa: E402
@@ -143,8 +144,83 @@ class PlaceCliTest(unittest.TestCase):
         cons.save_constraints(c, cf)
         rc, out = run_place(board, cf, self.tmp / "tiny-work")
         self.assertEqual(rc, 4, out)
-        self.assertRegex(out, r"block [AB]\b")
+        self.assertRegex(out, r"block [AB] does not fit")
+        self.assertNotIn("cannot be placed", out)
         self.assertFalse((self.tmp / "tiny-work" / "placement.md").exists())
+
+    def test_cli_placement_error_exits_4_naming_block(self):
+        c = boost_constraints()
+        c.keep_near = [KeepNear("C3", "U1", "5", 0.1, SRC)]                # impossible: tighter than any courtyard
+        cons.save_constraints(c, self.cfile)
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertEqual(rc, 4, out)
+        self.assertIn("block U1 cannot be placed", out)
+        self.assertIn("keep-near unmet: C3", out)
+        self.assertNotIn("does not fit", out)
+
+    def test_cli_part_in_two_blocks_exits_2(self):
+        c = boost_constraints()
+        c.blocks[2].members = ["U2", "C3"]
+        cons.save_constraints(c, self.cfile)
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertEqual(rc, 2)
+        self.assertIn("C3", out)
+        self.assertIn("two blocks", out)
+
+    def test_cli_unassigned_part_is_an_obstacle(self):
+        testing.add_fp(self.board, "R3", "Resistor_SMD", "R_0603_1608Metric", (9, 22), nets={"1": "SIG_A", "2": "GND"})
+        before = pose_of(self.board, "R3")
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertEqual(rc, 0, out)
+        placed = self.work / "proj" / "proj.kicad_pcb"
+        self.assertEqual(pose_of(placed, "R3"), before)                    # stays where it was
+        b = pn.LoadBoard(str(placed))
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        r3 = geom.courtyard_rect(fps["R3"])
+        for ref, fp in fps.items():
+            if ref != "R3":
+                self.assertFalse(geom.overlaps(geom.courtyard_rect(fp), r3), ref)
+        self.assertIn("1 not in any block", (self.work / "placement.md").read_text(encoding="utf-8"))
+
+    def test_cli_locked_anchor_and_locked_member(self):                   # rulings R10 / R11 end to end
+        def go(b):
+            for f in b.GetFootprints():
+                if f.GetReference() in ("U1", "C1"):
+                    f.SetLocked(True)
+        testing._edit(self.board, go)
+        c = boost_constraints()
+        c.keep_near.append(KeepNear("L1", "C1", "1", 40.0, SRC))          # target is a locked member: enforced
+        c.keep_near.append(KeepNear("R2", "U2", "8", 60.0, SRC))          # cross-block, unlocked target: gate only
+        cons.save_constraints(c, self.cfile)
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertEqual(rc, 0, out)
+        placed = self.work / "proj" / "proj.kicad_pcb"
+        for ref in ("U1", "C1", "J1"):
+            self.assertEqual(pose_of(placed, ref), pose_of(self.board, ref), ref)
+        b = pn.LoadBoard(str(placed))
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        u1 = fps["U1"].GetPosition()
+        for ref in ("L1", "D1", "C2", "C3", "R1", "R2"):                 # free members around the real U1 pose
+            d = pn.ToMM((fps[ref].GetPosition() - u1).EuclideanNorm())
+            self.assertLess(d, 20.0, ref)
+        d3 = min(pn.ToMM((p.GetPosition() - fps["U1"].FindPadByNumber("5").GetPosition()).EuclideanNorm())
+                 for p in fps["C3"].Pads() if p.GetNetname() == "VIN")
+        self.assertLessEqual(d3, 2.0)
+        import gatectx
+        from checks import loops as gate_loops
+        area = abs(testing.shoelace(gate_loops.loop_polygon(gatectx.GateCtx(placed), boost_constraints().loops[0],
+                                                            routed=False)))
+        self.assertLessEqual(area, 30)
+        rects = {r: geom.courtyard_rect(f) for r, f in fps.items()}
+        refs = sorted(rects)
+        for i, ra in enumerate(refs):
+            for rb in refs[:i]:
+                self.assertFalse(geom.overlaps(rects[ra], rects[rb]), (ra, rb))
+        md = (self.work / "placement.md").read_text(encoding="utf-8")
+        self.assertIn("3 locked", md)
+        self.assertRegex(md, r"\| R2 \| U2\.8 \|.*cross-block, checked by gate")
+        self.assertNotRegex(md, r"\| L1 \| C1\.1 \|.*checked by gate")
+        self.assertNotRegex(md, r"\| C3 \| U1\.5 \|.*checked by gate")
 
     def test_cli_script_runs_standalone(self):
         script = Path(place.__file__)
@@ -152,6 +228,7 @@ class PlaceCliTest(unittest.TestCase):
                                "--constraints", str(self.cfile), "--work", str(self.tmp / "sa")],
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotRegex(proc.stdout + proc.stderr, r"memory leak|image handler")
         self.assertTrue((self.tmp / "sa" / "placement.md").exists())
 
 
