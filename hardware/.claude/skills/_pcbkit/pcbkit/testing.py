@@ -154,7 +154,7 @@ _BOOST = [
     ("C2", "22uF", "Capacitor_SMD", "C_1206_3216Metric", (34, 31), 0,
      {"1": ("VOUT", "1", "passive"), "2": ("GND", "2", "passive")}, False),
     ("C3", "100nF", "Capacitor_SMD", "C_0603_1608Metric", (38, 33), 0,
-     {"1": ("VOUT", "1", "passive"), "2": ("GND", "2", "passive")}, False),
+     {"1": ("VIN", "1", "passive"), "2": ("GND", "2", "passive")}, False),
     ("R1", "100k", "Resistor_SMD", "R_0603_1608Metric", (26, 32), 90,
      {"1": ("VOUT", "1", "passive"), "2": ("FB", "2", "passive")}, False),
     ("R2", "10k", "Resistor_SMD", "R_0603_1608Metric", (26, 36), 90,

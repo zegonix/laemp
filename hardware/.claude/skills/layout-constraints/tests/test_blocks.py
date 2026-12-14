@@ -1,4 +1,4 @@
-﻿import _paths  # noqa: F401
+import _paths  # noqa: F401
 import json
 import sys
 import tempfile
@@ -77,6 +77,25 @@ class BlocksTest(unittest.TestCase):
                "nets": {}}
         blocks = find_blocks(sch, {"U1", "R1"}, set())
         self.assertEqual(sorted(b.id for b in blocks), ["U1", "misc"])
+    def test_rail_cap_on_rail_consumed_by_u2_goes_to_u2(self):
+        sch = json.loads(json.dumps(self.sch))
+        sch["components"].append({"reference": "C9", "type": "capacitor"})
+        sch["nets"]["VOUT"]["pins"].append({"component": "C9", "pin_number": "1", "pin_type": "passive"})
+        sch["nets"]["GND"]["pins"].append({"component": "C9", "pin_number": "2", "pin_type": "passive"})
+        blocks = find_blocks(sch, self.refs | {"C9"}, rail_nets(sch))
+        by = {b.id: b for b in blocks}
+        self.assertIn("C9", by["U2"].members)
+        self.assertNotIn("C9", by["U1"].members)
+        self.assertIn("C3", by["U1"].members)
+
+    def test_rail_only_round_robin_without_findings(self):
+        sch = json.loads(json.dumps(self.sch2))
+        sch["findings"] = [f for f in sch["findings"] if f["detector"] != "decoupling"]
+        blocks = find_blocks(sch, self.refs2, rail_nets(sch))
+        by = {b.id: b for b in blocks}
+        self.assertIn("C3", by["U1"].members)
+        self.assertIn("C6", by["U3"].members)
+        self.assertEqual(by["U1"].source.ref, "heuristic: rail-only part")
 
 
 class FlowTest(unittest.TestCase):

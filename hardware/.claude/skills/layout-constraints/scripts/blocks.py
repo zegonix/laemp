@@ -1,4 +1,4 @@
-﻿"""Function-block grouping from the schematic analyzer JSON."""
+"""Function-block grouping from the schematic analyzer JSON."""
 import re
 import sys
 from collections import deque
@@ -157,15 +157,44 @@ def find_blocks(sch, board_refs, rail_nets):
         if cands:
             owner[r] = min(cands, key=lambda a: (dist[a][r], -shared(r, a), natkey(a)))
 
-    # rail-only parts: output capacitors go to the regulator whose output rail they sit on
+    # rail-only passives (every pin on a rail net): findings, then power_in anchor, then misc
+    power_in = {}
+    for net, data in _nets(sch).items():
+        for p in _pins(data):
+            if str(p.get("pin_type", "")).lower() == "power_in":
+                r = p.get("component") or p.get("reference") or p.get("ref")
+                power_in.setdefault(net, set()).add(r)
+    decoup = {}
+    for f in sch.get("findings") or []:
+        if isinstance(f, dict) and "decoupling" in str(f.get("detector", "")).lower():
+            ic = f.get("ic") or f.get("reference") or f.get("ref")
+            if isinstance(ic, dict):
+                ic = _ref(ic)
+            caps = []
+            for key in ("caps", "capacitors", "components"):
+                for c in f.get(key) or []:
+                    caps.append(_ref(c) if isinstance(c, dict) else c)
+            for c in caps:
+                if ic in anchors:
+                    decoup.setdefault(c, ic)
+    rr_blocks, turn = set(), 0
     for r in parts:
         if r in anchors or r in owner:
             continue
-        outs = [a for a in anchor_list if a in regs
-                and regs[a].get("output_rail") in pnets.get(r, {})]
-        if outs:
-            owner[r] = outs[0]
-
+        nets = pnets.get(r, {})
+        if not nets or any(n not in rail_nets for n in nets):
+            continue
+        if r in decoup:
+            owner[r] = decoup[r]
+            continue
+        cands = sorted({a for n in nets if not is_ground(n) for a in power_in.get(n, ())
+                        if a in anchors}, key=natkey)
+        if len(cands) == 1:
+            owner[r] = cands[0]
+        elif cands:
+            owner[r] = cands[turn % len(cands)]
+            turn += 1
+            rr_blocks.add(owner[r])
     groups = {a: [] for a in anchor_list}
     misc = []
     for r in parts:
@@ -175,7 +204,9 @@ def find_blocks(sch, board_refs, rail_nets):
 
     src = Source(*SOURCE)
     blocks = [Block(id=a, kind=anchors[a], anchor=a, members=sorted(groups[a], key=natkey),
-                    side=None, source=src) for a in anchor_list]
+                    side=None,
+                    source=Source("heuristic", "heuristic: rail-only part") if a in rr_blocks else src)
+              for a in anchor_list]
     if misc:
         blocks.append(Block(id="misc", kind="misc", anchor=misc[0], members=misc[1:],
                             side=None, source=src))

@@ -159,6 +159,18 @@
           "pin_number": "1",
           "pin_name": "1",
           "pin_type": "passive"
+        },
+        {
+          "component": "C3",
+          "pin_number": "1",
+          "pin_name": "1",
+          "pin_type": "passive"
+        },
+        {
+          "component": "C6",
+          "pin_number": "1",
+          "pin_name": "1",
+          "pin_type": "passive"
         }
       ]
     },
@@ -291,12 +303,6 @@
           "pin_type": "passive"
         },
         {
-          "component": "C3",
-          "pin_number": "1",
-          "pin_name": "1",
-          "pin_type": "passive"
-        },
-        {
           "component": "R1",
           "pin_number": "1",
           "pin_name": "1",
@@ -363,12 +369,6 @@
           "pin_type": "passive"
         },
         {
-          "component": "C6",
-          "pin_number": "1",
-          "pin_name": "1",
-          "pin_type": "passive"
-        },
-        {
           "component": "R3",
           "pin_number": "1",
           "pin_name": "1",
@@ -421,6 +421,20 @@
         "reference": "L2"
       },
       "ic": "U3"
+    },
+    {
+      "detector": "decoupling",
+      "ic": "U1",
+      "caps": [
+        "C3"
+      ]
+    },
+    {
+      "detector": "decoupling",
+      "ic": "U3",
+      "caps": [
+        "C6"
+      ]
     }
   ]
 }
