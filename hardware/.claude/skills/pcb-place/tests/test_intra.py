@@ -130,6 +130,21 @@ class IntraTest(unittest.TestCase):
         with self.assertRaisesRegex(intra.PlacementError, "no room"):
             intra.place_block(self.b, u1_block(), [u1_loop()], NEAR, (0.0, 0.0, 0.0), [(wall, frozenset(("F",)))])
 
+    def test_drilled_footprints_block_both_sides(self):                 # residual fix 2
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        board = testing.make_board(d.name, (30.0, 30.0))
+        testing.add_fp(board, "H1", "MountingHole", "MountingHole_3.2mm_M3", (5, 5))           # NPTH only
+        testing.add_fp(board, "J1", "Connector_PinHeader_2.54mm", "PinHeader_1x02_P2.54mm_Vertical", (15, 5))
+        testing.add_fp(board, "R1", "Resistor_SMD", "R_0603_1608Metric", (25, 5))
+        testing.add_fp(board, "R2", "Resistor_SMD", "R_0603_1608Metric", (25, 15), side="B")
+        fps = {f.GetReference(): f for f in pn.LoadBoard(str(board)).GetFootprints()}
+        self.assertTrue(all(p.GetAttribute() == pn.PAD_ATTRIB_NPTH for p in fps["H1"].Pads()))
+        self.assertEqual(geom.fp_sides(fps["H1"]), geom.BOTH)
+        self.assertEqual(geom.fp_sides(fps["J1"]), geom.BOTH)
+        self.assertEqual(geom.fp_sides(fps["R1"]), frozenset(("F",)))
+        self.assertEqual(geom.fp_sides(fps["R2"]), frozenset(("B",)))
+
     def test_pinned_block_stays_inside_the_area(self):                 # final review I7
         b = pn.LoadBoard(str(self.path))
         fps = {f.GetReference(): f for f in b.GetFootprints()}

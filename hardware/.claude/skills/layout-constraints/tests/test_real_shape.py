@@ -163,6 +163,64 @@ class RealShapeBuildTest(unittest.TestCase):
                          ("U1_hot", [("C2", "1"), ("U1", "8"), ("U1", "9"), ("C2", "2")], 12.0, "user"))
         self.assertEqual(u1[0].max_sw_len_mm, 5)
 
+    # ---- analyzer -> board net mapping never guesses (residual fix 1) --------------------------------------------
+    def move_pin(self, sch, ref, num, to_net):
+        for data in sch["nets"].values():
+            data["pins"] = [p for p in data["pins"] if (p["component"], p["pin_number"]) != (ref, num)]
+        sch["nets"].setdefault(to_net, {"name": to_net, "pins": []})["pins"].append(
+            {"component": ref, "pin_number": num, "pin_name": "", "pin_type": "passive"})
+
+    def test_split_analyzer_net_is_an_error(self):
+        sch = copy.deepcopy(self.sch)
+        self.move_pin(sch, "R1", "2", "__unnamed_50")                 # R1.2 sits on Net-(U1-FB) on the board
+        rc, out = self.build(sch)
+        self.assertEqual(rc, 1, out)
+        self.assertFalse((self.layout / "constraints.yaml").exists())
+        self.assertIn("analyzer net __unnamed_50 lands on 2 board nets", out)
+        self.assertIn("Net-(C3-Pad2) (U1.1, U1.7, C3.2, L1.1)", out)
+        self.assertIn("Net-(U1-FB) (R1.2)", out)
+
+    def test_tied_analyzer_net_is_an_error_not_a_coin_toss(self):
+        sch = copy.deepcopy(self.sch)
+        sch["nets"]["TIE"] = {"name": "TIE", "pins": []}
+        self.move_pin(sch, "J3", "1", "TIE")                          # board: CTRL_RED
+        self.move_pin(sch, "R3", "1", "TIE")                          # board: /power/LED_RED-
+        rc, out = self.build(sch)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("analyzer net TIE lands on 2 board nets: /power/LED_RED- (R3.1); CTRL_RED (J3.1)", out)
+
+    def test_merge_of_two_ruled_nets_is_an_error(self):
+        sch = copy.deepcopy(self.sch)
+        for num_ref in (("U2", "6"), ("C5", "1")):                    # both still on +15V on the board
+            self.move_pin(sch, num_ref[0], num_ref[1], "+15V_B")
+        next(f for f in sch["findings"] if f.get("ref") == "U2")["input_rail"] = "+15V_B"
+        rc, out = self.build(sch)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("analyzer nets +15V, +15V_B all map to board net +15V; rules depend on", out)
+        self.assertIn("+15V_B (U2 input_rail)", out)
+        self.assertIn("U1 output_rail", out)
+
+    def test_merge_with_an_unruled_net_is_a_note(self):
+        sch = copy.deepcopy(self.sch)
+        self.move_pin(sch, "R1", "1", "VSENSE")                       # still +15V on the board, nothing uses it
+        rc, out = self.build(sch)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("analyzer nets +15V, VSENSE all map to board net +15V (merged)", out)
+
+    def test_unmapped_net_with_a_rule_is_an_error_and_without_one_a_note(self):
+        sch = copy.deepcopy(self.sch)
+        sch["components"].append({"reference": "U9", "value": "LDO", "type": "ic", "footprint": "x:y"})
+        sch["nets"]["+12V"] = {"name": "+12V", "pins": [
+            {"component": "U9", "pin_number": "1", "pin_name": "VOUT", "pin_type": "power_out"}]}
+        rc, out = self.build(sch)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("analyzer net +12V is on no board pad, but these rules depend on it: net rule (power rail)", out)
+        sch["nets"]["SPARE"] = sch["nets"].pop("+12V")
+        rc, out = self.build(sch)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("analyzer net SPARE is on no board pad (no rule depends on it)", out)
+        self.assertIn("U9.1 (U9 is not on the board)", out)
+
     def test_bad_kind_and_bad_loop_entries(self):
         rc, out = self.build(rules="kinds: {U7: buck}\n")
         self.assertEqual(rc, 1, out)

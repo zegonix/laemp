@@ -13,7 +13,6 @@ import json
 import re
 import shutil
 import sys
-from collections import Counter
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -29,7 +28,7 @@ import pcbnew as pn  # noqa: E402
 import proximity  # noqa: E402
 import rc_common  # noqa: E402
 import widths  # noqa: E402
-from blocks import find_blocks, natkey, rail_nets  # noqa: E402
+from blocks import find_blocks, is_ground, natkey, rail_nets  # noqa: E402
 from flow import flow_order  # noqa: E402
 from pcbkit.constraints import Constraints, pad_table, save_constraints, validate  # noqa: E402
 
@@ -136,27 +135,115 @@ def netclass_widths(board_path, nets):
 _NET_KEYS = ("input_rail", "output_rail", "sw_net", "fb_net", "rail", "net")
 
 
-def board_net_names(sch, padnet):
-    """{analyzer net name: board net name} by majority over the net's pins (ref, pin number) on the board. The analyzer
-    names unnamed nets '__unnamed_<n>' and drops sheet paths ('LED_RED+' where the board has '/power/LED_RED+')."""
-    out = {}
-    for name, data in (sch.get("nets") or {}).items():
-        votes = Counter()
-        for p in (data or {}).get("pins") or []:
-            ref = p.get("component") or p.get("reference") or p.get("ref")
-            n = padnet.get((ref, str(p.get("pin_number", ""))))
-            if n:
-                votes[n] += 1
-        if votes:
-            out[name] = votes.most_common(1)[0][0]
-    return out
+def _pin_ref(p):
+    return p.get("component") or p.get("reference") or p.get("ref")
 
 
-def normalize_sch(sch, padnet):
-    """A copy of the analyzer JSON with board net names everywhere a net is named (nets, regulator rails and switch
-    nodes, decoupling rails). Nets the board cannot place (no pin on a board pad) keep their name."""
+class NetMap:
+    """Analyzer net name -> board net name, from the board nets the analyzer net's pins (ref, pin number) sit on.
+    The analyzer names unnamed nets '__unnamed_<n>' and drops sheet paths ('LED_RED+' where the board has
+    '/power/LED_RED+'). Nothing is guessed:
+      tr        {analyzer net: board net} for nets whose board pins all sit on one board net
+      split     [error text] for analyzer nets whose pins land on more than one board net
+      unmapped  analyzer nets with component pins none of which is on a board pad with a net
+      notes     ignored pins (part not on the board, pad missing or without a net), pinless nets"""
+
+    def __init__(self, sch, padnet, board_refs, board_pads):
+        self.tr, self.split, self.unmapped, self.notes = {}, [], [], []
+        self.pins = {}                                   # analyzer net -> {(ref, pin number)}
+        for name, data in (sch.get("nets") or {}).items():
+            hits, ignored = {}, []
+            pins = [(_pin_ref(p), str(p.get("pin_number", ""))) for p in (data or {}).get("pins") or []]
+            pins = [(r, n) for r, n in pins if r and not r.startswith("#")]       # power symbols are not parts
+            self.pins[name] = set(pins)
+            for ref, num in pins:
+                if ref not in board_refs:
+                    ignored.append("%s.%s (%s is not on the board)" % (ref, num, ref))
+                elif num not in board_pads.get(ref, ()):
+                    ignored.append("%s.%s (no such pad on the board)" % (ref, num))
+                elif not padnet.get((ref, num)):
+                    ignored.append("%s.%s (the board pad has no net)" % (ref, num))
+                else:
+                    hits.setdefault(padnet[(ref, num)], []).append("%s.%s" % (ref, num))
+            if ignored:
+                self.notes.append("analyzer net %s: pins ignored for the board-net match: %s"
+                                  % (name, ", ".join(ignored)))
+            if len(hits) > 1:
+                self.split.append("analyzer net %s lands on %d board nets: %s" % (name, len(hits), "; ".join(
+                    "%s (%s)" % (bn, ", ".join(ps)) for bn, ps in sorted(hits.items()))))
+            elif hits:
+                self.tr[name] = next(iter(hits))
+            elif pins:
+                self.unmapped.append(name)
+            else:
+                self.notes.append("analyzer net %s has no part pins (power symbols only)" % name)
+
+    def merged(self):
+        """{board net: [analyzer nets]} for board nets that two or more analyzer nets map to."""
+        inv = {}
+        for a, b in self.tr.items():
+            inv.setdefault(b, []).append(a)
+        return {b: sorted(a) for b, a in inv.items() if len(a) > 1}
+
+
+def net_dependencies(sch, nm, c, pours, currents):
+    """{analyzer net: [generated rule that depends on it]}, from the original analyzer JSON: regulator rails, switch
+    and feedback nets, decoupling rails, power-rail net rules, loop pads and switch nodes, keep-near target pads,
+    pours."""
+    deps = {}
+
+    def add(net, what):
+        deps.setdefault(net, []).append(what)
+    for f in sch.get("findings") or []:
+        if isinstance(f, dict):
+            for k in _NET_KEYS:
+                if isinstance(f.get(k), str) and f[k] in nm.pins:
+                    add(f[k], "%s %s" % (f.get("ref") or f.get("detector") or "finding", k))
+    for a in rail_nets(sch):
+        if a in nm.pins and not is_ground(a):
+            add(a, "net rule (power rail)")
+    for a, b in nm.tr.items():
+        if b in currents:
+            add(a, "net rule (currents: %s)" % b)
+    for a, pins in nm.pins.items():
+        for lp in c.loops:
+            add_pads = ["%s.%s" % rp for rp in lp.pads if tuple(rp) in pins]
+            if add_pads:
+                add(a, "loop %s pads %s" % (lp.id, ", ".join(add_pads)))
+            if lp.sw_net == a:
+                add(a, "loop %s sw_net" % lp.id)
+        for k in c.keep_near:
+            if (k.to_ref, str(k.to_pad)) in pins:
+                add(a, "keep-near %s -> %s.%s" % (k.ref, k.to_ref, k.to_pad))
+        if a in {p.net for p in pours}:
+            add(a, "pour %s" % a)
+    return deps
+
+
+def mapping_problems(nm, deps):
+    """(errors, notes) of the net mapping: split nets; merges where two or more of the merged analyzer nets carry
+    rules; unmapped nets a rule depends on. Merges and unmapped nets without dependent rules are notes."""
+    errors, notes = list(nm.split), list(nm.notes)
+    for b, srcs in sorted(nm.merged().items()):
+        ruled = [a for a in srcs if deps.get(a)]
+        text = "analyzer nets %s all map to board net %s" % (", ".join(srcs), b)
+        if len(ruled) >= 2:
+            errors.append(text + "; rules depend on " + "; ".join("%s (%s)" % (a, ", ".join(deps[a])) for a in ruled))
+        else:
+            notes.append(text + " (merged)")
+    for a in sorted(nm.unmapped):
+        if deps.get(a):
+            errors.append("analyzer net %s is on no board pad, but these rules depend on it: %s"
+                          % (a, ", ".join(deps[a])))
+        else:
+            notes.append("analyzer net %s is on no board pad (no rule depends on it)" % a)
+    return errors, notes
+
+
+def normalize_sch(sch, tr):
+    """A copy of the analyzer JSON with board net names (`tr`) everywhere a net is named (nets, regulator rails and
+    switch nodes, decoupling rails). Nets without a mapping keep their name."""
     sch = copy.deepcopy(sch)
-    tr = board_net_names(sch, padnet)
     nets = {}
     for name, data in (sch.get("nets") or {}).items():
         new = tr.get(name, name)
@@ -179,7 +266,9 @@ def build(board, sch, layout_dir):
     layout_dir = Path(layout_dir)
     errors = []
     rules = board_rules.load(layout_dir / "board_rules.yaml")
-    sch = normalize_sch(sch, board.padnet)
+    sch0 = sch
+    nm = NetMap(sch0, board.padnet, board.refs, board._pads)
+    sch = normalize_sch(sch0, nm.tr)
     rails = rail_nets(sch)
     kinds = rules["kinds"]
     errors += ["board_rules kinds: block '%s' kind must be one of %s, got %r" % (k, ", ".join(board_rules.KINDS), v)
@@ -232,7 +321,9 @@ def build(board, sch, layout_dir):
     applied, ds_errors = datasheet_rules.apply(c, layout_dir / "datasheet_rules.yaml",
                                                refs=board.refs, pad_ok=board.pad_ok)
     errors += validate(c, board.refs, board.nets, board._pads)
-    info = {"applied": applied, "skipped": ds_errors, "loop_unknown": unknown}
+    map_errors, map_notes = mapping_problems(nm, net_dependencies(sch0, nm, c, rules["pours"], currents))
+    errors = map_errors + errors
+    info = {"applied": applied, "skipped": ds_errors, "loop_unknown": unknown, "net_notes": map_notes}
     return c, info, errors
 
 
@@ -256,6 +347,10 @@ def summary(c, info):
     lines.append("datasheet rules applied: %d, skipped: %d" % (len(info["applied"]), len(info["skipped"])))
     lines += ["  " + a for a in info["applied"]]
     lines += ["  SKIPPED " + s for s in info["skipped"]]
+    notes = info.get("net_notes") or []
+    if notes:
+        lines.append("Analyzer -> board net notes (%d):" % len(notes))
+        lines += ["  " + n for n in notes]
     return "\n".join(lines)
 
 

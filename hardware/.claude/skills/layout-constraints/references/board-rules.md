@@ -19,7 +19,9 @@ malformed entry (a pad not written `REF.PAD`, a non-number limit) exits 2.
 
 A switching regulator (analyzer topology `switching`, or a buck/boost block) that ends up without a loop is listed as
 "loop unknown" in the summary and in `loops_unknown:` of `constraints.yaml`, and layout-gate fails on it. Resolve it
-with `kinds:` (when the kind was the problem) or `loops:`, or fix the pin names, then rebuild. Net names in `loops:`
+with `kinds:` (when the kind was the problem) or `loops:`, or fix the pin names, then rebuild. Careful:
+`kinds: {Ux: ic}` (or any non-converter kind) on a switching regulator removes its loop requirement, so the gate's
+loop check no longer covers it; use it only for a part that really has no hot loop to check. Net names in `loops:`
 are the board's (`Net-(C17-Pad2)`), not the analyzer's (`__unnamed_50`).
 
 ## Example

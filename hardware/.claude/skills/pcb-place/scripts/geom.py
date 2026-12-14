@@ -48,12 +48,13 @@ BOTH = frozenset(("F", "B"))
 
 
 def is_tht(fp):
-    """True when the footprint has a plated through-hole pad: its body and leads occupy both board sides."""
-    return any(p.GetAttribute() == pn.PAD_ATTRIB_PTH for p in fp.Pads())
+    """True when the footprint has a drilled pad, plated (PTH) or not (NPTH, e.g. the locating holes of laemp's
+    RaspberryPi_Pico_W_SMD): leads or pegs go through the board, so it occupies both sides."""
+    return any(p.GetAttribute() in (pn.PAD_ATTRIB_PTH, pn.PAD_ATTRIB_NPTH) for p in fp.Pads())
 
 
 def fp_sides(fp):
-    """Board sides the footprint occupies: {'F'} or {'B'} for SMD parts, both for THT parts."""
+    """Board sides the footprint occupies: {'F'} or {'B'} for SMD-only parts, both for parts with a drilled pad."""
     if is_tht(fp):
         return BOTH
     return frozenset(("B",)) if fp.IsFlipped() else frozenset(("F",))

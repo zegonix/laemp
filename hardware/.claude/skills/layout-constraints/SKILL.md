@@ -59,7 +59,10 @@ generated `constraints.yaml`. A missing `board_rules.yaml` or `datasheet_rules.y
 - **Loops**: buck/boost hot-loop pad order (async with diode, sync without). The ground pin is PGND before GND
   before an exposed pad before AGND. Defaults, source `heuristic`: loop area 30 mm2, switching-node length 5 mm.
 - **Net names**: the analyzer's net names (`__unnamed_50`, `LED_RED+` without the sheet path) are mapped to the
-  board's by the pads each net touches, so every rule names board nets.
+  board's by the pads each net touches, so every rule names board nets. Nothing is guessed: an analyzer net whose
+  pins sit on two board nets, two rule-carrying analyzer nets on one board net, or a net a rule needs that is on no
+  board pad stop the build (exit 1, each named with its pins or rules). Pins of parts missing from the board,
+  harmless merges and unused unmatched nets are listed as notes at the end of the summary.
 - **Widths**: IPC-2221 for the thinnest copper the net may use, never below the net-class width; nets from 0.5 A up
   are limited to outer layers.
 - **Proximity**: decoupling caps 2.0 mm from the supply pad, feedback divider 3.0 mm from the FB pad, switching node
