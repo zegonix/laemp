@@ -1,0 +1,130 @@
+﻿"""layout-gate CLI: score a KiCad board against constraints.yaml.
+
+Usage: gate.py <board> --constraints c.yaml [--waivers w.yaml] [--stage routed] [--json out.json] [--md out.md]
+       [--no-drc]
+Exit 0 pass, 1 fail, 2 error."""
+import sys
+
+sys.dont_write_bytecode = True
+import argparse  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gatectx  # noqa: E402
+from checks import layers, routing, widths  # noqa: E402
+from pcbkit import constraints as cons  # noqa: E402
+from pcbkit import drc, safewrite  # noqa: E402
+from pcbkit.results import CheckResult  # noqa: E402
+
+NOISE = re.compile(r"memory leak|image handler")
+
+# Task 5 extends the placement list (and adds to routed).
+CHECKS = {
+    "placement": [],
+    "routed": [widths.check_min_width, widths.check_mixed, routing.check_routing, layers.check_layers],
+}
+DRC_STAGES = {"routed"}
+
+
+def check_drc(board, waivers):
+    """Absolute DRC gate on a scratch copy (refill + schematic parity). The input board is never written."""
+    with tempfile.TemporaryDirectory(prefix="layout-gate-") as work:
+        scratch = safewrite.scratch_copy(board, work)
+        report = drc.run_drc(scratch, Path(work) / "drc.json", parity=True, refill=True)
+    return drc.absolute_gate(report, waivers)
+
+
+def run_gate(board, c, waivers, stage, skip_drc=False):
+    if stage not in CHECKS:
+        raise ValueError("unknown stage %r (expected one of %s)" % (stage, sorted(CHECKS)))
+    board = Path(board)
+    g = gatectx.GateCtx(board)
+    results = [chk(g, c) for chk in CHECKS[stage]]
+    if stage in DRC_STAGES:
+        if skip_drc:
+            results.append(CheckResult("drc", True, None, None, [], ["DRC skipped"]))
+        else:
+            results.append(check_drc(board, waivers))
+    return results
+
+
+def _fmt(v):
+    if v is None:
+        return "-"
+    return ("%g" % round(v, 3)) if isinstance(v, float) else str(v)
+
+
+def render_md(board, stage, results, c):
+    L = ["# Layout gate report", "", "- Board: `%s`" % board, "- Stage: %s" % stage, ""]
+    if any("DRC skipped" in r.notes for r in results):
+        L += ["**DRC skipped** (--no-drc): the result below does not include the DRC gate.", ""]
+    L += ["| check | value | limit | pass |", "|---|---|---|---|"]
+    for r in results:
+        skipped = "DRC skipped" in r.notes
+        L.append("| %s | %s | %s | %s |" % (r.name, _fmt(r.value), _fmt(r.limit),
+                                           "skipped" if skipped else ("yes" if r.passed else "NO")))
+    L.append("")
+    for r in results:
+        if r.notes:
+            L += ["Notes for %s:" % r.name] + ["- %s" % n for n in r.notes] + [""]
+    for r in results:
+        if r.passed:
+            continue
+        L += ["## %s: worst offenders (%d of %d)" % (r.name, min(10, len(r.offenders)), len(r.offenders)), ""]
+        for o in r.offenders[:10]:
+            at = "(%.2f, %.2f) mm" % (o.x, o.y) if o.x is not None and o.y is not None else "(no position)"
+            L.append("- %s at %s%s" % (o.what, at, (": " + o.detail) if o.detail else ""))
+        L.append("")
+    L += ["## TBD currents", ""]
+    L += ["- %s: current unknown, checked at net-class width" % n for n in c.tbd] or ["- none"]
+    L.append("")
+    return "\n".join(L)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("board")
+    ap.add_argument("--constraints", required=True)
+    ap.add_argument("--waivers")
+    ap.add_argument("--stage", default="routed", choices=sorted(CHECKS))
+    ap.add_argument("--json")
+    ap.add_argument("--md")
+    ap.add_argument("--no-drc", action="store_true", help="skip only the (slow) DRC check; noted in the report")
+    a = ap.parse_args(argv)
+    try:
+        board = Path(a.board)
+        if not board.is_file():
+            raise FileNotFoundError("board not found: %s" % board)
+        c = cons.load_constraints(a.constraints)
+        g = gatectx.GateCtx(board)
+        errs = cons.validate(c, g.refs(), g.nets())
+        if errs:
+            print("constraints do not match the board (stale or invalid):", file=sys.stderr)
+            for e in errs:
+                print("  " + e, file=sys.stderr)
+            return 2
+        waivers = drc.load_waivers(a.waivers) if a.waivers else []
+        results = run_gate(board, c, waivers, a.stage, skip_drc=a.no_drc)
+    except Exception as e:  # noqa: BLE001
+        print("gate error: %s" % e, file=sys.stderr)
+        return 2
+    passed = all(r.passed for r in results)
+    for r in results:
+        print("%-12s %-7s value=%s limit=%s" % (r.name, "ok" if r.passed else "FAIL", _fmt(r.value), _fmt(r.limit)))
+    if a.no_drc and a.stage in DRC_STAGES:
+        print("DRC skipped")
+    if a.json:
+        Path(a.json).write_text(json.dumps({"board": str(board), "stage": a.stage, "passed": passed,
+                                            "tbd_currents": c.tbd, "checks": [r.to_dict() for r in results]},
+                                           indent=1), encoding="utf-8")
+    if a.md:
+        Path(a.md).write_text(render_md(board, a.stage, results, c), encoding="utf-8")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

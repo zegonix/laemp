@@ -1,0 +1,49 @@
+﻿---
+name: layout-gate
+description: Check a KiCad PCB against its layout rules (constraints.yaml) and report pass/fail per check with the worst offenders and their coordinates. Use it on any KiCad board before accepting a placement or a routing result, after pcb-place or pcb-route, after manual layout changes, or to compare two boards (run it on both and compare the reports). Checks minimum trace width per net (sized by current), mixed widths inside one run, routing quality (detours, via hops, single-layer vias, acute corners), layer rules, and the absolute DRC gate (0 unconnected, 0 schematic parity, nothing beyond waivers.yaml). Use whenever someone asks "is this board good enough", "does the routing meet the constraints", or "score this layout".
+---
+
+# layout-gate
+
+Scores a board against `constraints.yaml` (written by `layout-constraints`). Read-only: the board is never
+written; DRC runs on a scratch copy.
+
+## Run
+
+```
+$py = "C:\Program Files\KiCad\10.0\bin\python.exe"
+& $py -I -W ignore <skill>\scripts\gate.py <board.kicad_pcb> --constraints <layout>\constraints.yaml `
+    [--waivers <layout>\waivers.yaml] [--stage routed] [--json out.json] [--md out.md] [--no-drc]
+```
+
+Exit 0 = all checks pass, 1 = a check failed, 2 = error (missing file, tool, or constraints naming a part or
+net the board does not have: regenerate constraints, the gate refuses stale rules).
+
+Stages: `routed` (default) runs every check below. `placement` runs the placement checks (none yet in this
+version). `--no-drc` skips only the slow kicad-cli DRC; the report then says "DRC skipped", so do not accept a
+board on a `--no-drc` run.
+
+## Checks (routed stage)
+
+| name | passes when |
+|---|---|
+| `width` | every track is at least its net rule's `min_width_mm` (net-class width for nets without a rule or with unknown current); short pad necks (<= 1.2 mm) exempt |
+| `mixed_width` | no run changes width except necks at fine-pitch pads (<= 1.2 mm) |
+| `routing` | 0 detours, 0 via hops, 0 single-layer vias, 0 acute corners (90 degree corners are only noted) |
+| `layers` | no track on a `no_tracks` layer, no forbidden net class on a layer, nets stay on `layers_allowed`; a rule for a layer the board lacks is noted, not failed (2-layer boards work) |
+| `drc` | `kicad-cli` DRC with schematic parity and zone refill has no item beyond `waivers.yaml` counts |
+
+## Read the report
+
+The Markdown report has the stage, one row per check (value, limit, pass), the worst 10 offenders per failing
+check with coordinates in mm, and a "TBD currents" list: nets whose current is unknown. Those are checked at
+net-class width only, never reported as sized; fill in `current_a` in `constraints.yaml` and re-run.
+
+## Waivers
+
+`waivers.yaml` lists accepted DRC items (`type`, `count`, `ref`, `note`); without `--waivers` there are none.
+Waivers apply to the DRC check only, by type and count. A waiver larger than the items present is reported.
+
+## Extending
+
+Checks are functions `(GateCtx, Constraints) -> CheckResult` registered in `gate.CHECKS[stage]`.
