@@ -34,8 +34,10 @@ generated `constraints.yaml`. A missing `board_rules.yaml` or `datasheet_rules.y
    & $py -I -W ignore <skill>\scripts\build_constraints.py <board> --schematic-json sch.json `
          --layout-dir <project>\layout --out <project>\layout\constraints.yaml
    ```
-   Exit 1 means validation failed (a ref, pad or net in a rule is not on the board, a rule has no source); nothing is
-   written, so fix the named rule and rerun. Regenerating overwrites `constraints.yaml`: user edits belong in
+   Exit 1 means validation failed (a ref, net or layer in `board_rules.yaml` is not on the board); nothing is
+   written, so fix the named rule and rerun. Exit 2 means a rule file is malformed. Bad `datasheet_rules.yaml`
+   entries are skipped and listed as SKIPPED in the summary; fix them and rerun. An existing `constraints.yaml` is
+   saved as `constraints.yaml.bak` first. Regenerating overwrites `constraints.yaml`: user edits belong in
    `board_rules.yaml`, which wins over generated rules.
 5. **Show the summary and resolve TBD currents with the user.** The summary lists blocks with member counts, loops,
    net rules, datasheet rules applied or skipped, blocks whose loop pins could not be identified ("loop unknown"),

@@ -82,19 +82,59 @@ class BuildTest(unittest.TestCase):
         self.assertEqual([(h.ref, h.vias) for h in c.heat], [("U1", 4)])
         self.assertIn("datasheet rules applied: 3", out)
 
-    def test_datasheet_rule_for_missing_part_is_an_error(self):    # Review Focus 2
+    def test_bad_datasheet_entries_are_skipped_and_listed(self):
         self.write("datasheet_rules.yaml",
+                   "- kind: keep_near\n  ref: C3\n  to_ref: U1\n  to_pad: '5'\n  max_mm: 1.0\n"
+                   "  source: X datasheet p.1\n"
                    "- kind: keep_near\n  ref: C99\n  to_ref: U1\n  to_pad: '5'\n  max_mm: 1.0\n"
                    "  source: X datasheet p.1\n"
                    "- kind: keep_near\n  ref: C3\n  to_ref: U1\n  to_pad: '9'\n  max_mm: 1.0\n"
                    "  source: X datasheet p.1\n"
                    "- kind: keep_near\n  ref: C3\n  to_ref: U1\n  to_pad: '5'\n  max_mm: 1.0\n")
         out, rc = run_build(self.board, self.sch, self.layout)
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("datasheet rules applied: 1, skipped: 3", out)
+        self.assertIn("SKIPPED", out)
         self.assertIn("C99", out)
         self.assertIn("pad 9", out)
         self.assertIn("no source", out)
+        c = load_constraints(self.layout / "constraints.yaml")
+        self.assertEqual([k.source.kind for k in c.keep_near if k.ref == "C3"], ["datasheet"])
+
+    def test_malformed_yaml_exits_2_naming_the_file(self):
+        self.write("board_rules.yaml", "currents: {VOUT: [1\n")
+        out, rc = run_build(self.board, self.sch, self.layout)
+        self.assertEqual(rc, 2)
+        self.assertIn("board_rules.yaml", out)
         self.assertFalse((self.layout / "constraints.yaml").exists())
+        self.write("board_rules.yaml", "")
+        self.write("datasheet_rules.yaml", "- kind: [\n")
+        out, rc = run_build(self.board, self.sch, self.layout)
+        self.assertEqual(rc, 2)
+        self.assertIn("datasheet_rules.yaml", out)
+
+    def test_wrong_typed_current_exits_2(self):
+        self.write("board_rules.yaml", "currents:\n  VOUT: [1, 2]\n")
+        out, rc = run_build(self.board, self.sch, self.layout)
+        self.assertEqual(rc, 2)
+        self.assertIn("VOUT", out)
+
+    def test_existing_constraints_are_backed_up(self):
+        run_build(self.board, self.sch, self.layout)
+        path = self.layout / "constraints.yaml"
+        path.write_text(path.read_text(encoding="utf-8") + "# hand edit\n", encoding="utf-8")
+        out, rc = run_build(self.board, self.sch, self.layout)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("constraints.yaml.bak", out)
+        self.assertIn("# hand edit", (self.layout / "constraints.yaml.bak").read_text(encoding="utf-8"))
+        self.assertNotIn("# hand edit", path.read_text(encoding="utf-8"))
+
+    def test_pour_on_missing_layer_and_bad_side_are_fatal(self):
+        self.write("board_rules.yaml", "pours:\n  - {net: GND, layers: [In1.Cu]}\nsides: {U2: top}\n")
+        out, rc = run_build(self.board, self.sch, self.layout)
+        self.assertEqual(rc, 1)
+        self.assertIn("In1.Cu", out)
+        self.assertIn("F or B", out)
 
     def test_stale_board_rules_fail_validation(self):
         self.write("board_rules.yaml", "currents:\n  NOPE: 1.0\nfixed: [Q9]\n")

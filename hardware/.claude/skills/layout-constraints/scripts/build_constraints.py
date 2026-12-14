@@ -4,12 +4,13 @@
          --out <project>/layout/constraints.yaml
 
 Run with KiCad's bundled Python (pcbnew). Exit 0 = valid file written, 1 = validation errors (nothing
-written), 2 = bad input.
+written), 2 = unreadable or malformed input file. Bad datasheet_rules.yaml entries are skipped and listed in the summary.
 """
 import argparse
 import fnmatch
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -146,6 +147,15 @@ def build(board, sch, layout_dir):
         errors += ["board_rules pour %s: unknown block '%s' in feeds_blocks" % (p.net, x)
                    for x in p.feeds_blocks if x not in block_ids]
 
+    copper = set(board.copper)
+    for p in rules["pours"]:
+        errors += ["board_rules pour %s: layer '%s' is not a copper layer of the board" % (p.net, ly)
+                   for ly in p.layers if ly not in copper]
+    errors += ["board_rules layers: layer '%s' is not a copper layer of the board" % lr.layer
+               for lr in rules["layers"] if lr.layer not in copper]
+    errors += ["board_rules sides: block '%s' side must be F or B, got %r" % (k, v)
+               for k, v in rules["sides"].items() if v not in ("F", "B")]
+
     flow = flow_order(blocks, sch)
     loops = loops_mod.find_loops(blocks, sch)
     near, apart = proximity.rules(blocks, loops, sch, sensitive=rules["sensitive"])
@@ -162,9 +172,8 @@ def build(board, sch, layout_dir):
                     fixed=sorted(set(rules["fixed"]) | set(board.locked), key=natkey))
     applied, ds_errors = datasheet_rules.apply(c, layout_dir / "datasheet_rules.yaml",
                                                refs=board.refs, pad_ok=board.pad_ok)
-    errors += ds_errors
     errors += validate(c, board.refs, board.nets)
-    info = {"applied": applied, "skipped": len(ds_errors), "loop_unknown": loops_mod.loops_unknown(blocks, loops)}
+    info = {"applied": applied, "skipped": ds_errors, "loop_unknown": loops_mod.loops_unknown(blocks, loops)}
     return c, info, errors
 
 
@@ -184,8 +193,9 @@ def summary(c, info):
     lines.append("TBD currents (net-class width used): " + (", ".join(c.tbd) or "none"))
     lines.append("Keep-near %d, keep-apart %d, pours %d, fixed %d"
                  % (len(c.keep_near), len(c.keep_apart), len(c.pours), len(c.fixed)))
-    lines.append("datasheet rules applied: %d, skipped: %d" % (len(info["applied"]), info["skipped"]))
+    lines.append("datasheet rules applied: %d, skipped: %d" % (len(info["applied"]), len(info["skipped"])))
     lines += ["  " + a for a in info["applied"]]
+    lines += ["  SKIPPED " + s for s in info["skipped"]]
     return "\n".join(lines)
 
 
@@ -200,7 +210,7 @@ def main(argv=None):
         sch = json.loads(Path(a.schematic_json).read_text(encoding="utf-8"))
         board = BoardInfo(a.board)
         c, info, errors = build(board, sch, a.layout_dir)
-    except (OSError, ValueError) as ex:
+    except (OSError, ValueError, TypeError) as ex:
         print("error: %s" % ex)
         return 2
     if errors:
@@ -208,9 +218,16 @@ def main(argv=None):
         for e in errors:
             print("  " + e)
         return 1
-    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    if out.is_file():
+        backup = out.with_name(out.name + ".bak")
+        shutil.copy2(out, backup)
     save_constraints(c, a.out)
     print(summary(c, info))
+    if backup:
+        print("previous constraints saved as %s" % backup)
     print("wrote %s" % a.out)
     return 0
 

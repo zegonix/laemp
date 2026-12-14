@@ -15,8 +15,9 @@ A YAML list (or a mapping with a `rules:` list). Every entry has `kind` and `sou
 | `loop_target` | `block` (anchor ref), `max_area_mm2` and/or `max_sw_len_mm` | tightens the block's hot loop |
 | `heat_copper` | `ref`, `pad`, `min_area_mm2`, `vias` | copper area and via count for a thermal pad |
 
-Refs, pads and nets must exist on the board; an entry that names one that does not is reported as an error and the
-build fails (exit 1), so a stale rule never goes unnoticed.
+Refs and pads must exist on the board. A bad entry (unknown kind, missing source, bad or missing value, ref or pad
+not on the board) is skipped, listed with its reason under "SKIPPED" in the build summary, and does not block the
+build. Check that list and fix the entries. A file that is not valid YAML stops the build (exit 2).
 
 ## How to read a layout section into rules
 

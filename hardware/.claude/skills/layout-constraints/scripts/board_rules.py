@@ -41,7 +41,10 @@ def load(path):
     path = Path(path)
     data = {}
     if path.is_file():
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as ex:
+            raise ValueError("board_rules.yaml: cannot parse YAML (%s)" % str(ex).replace("\n", " "))
         if not isinstance(data, dict):
             raise ValueError("board_rules.yaml must be a mapping")
     currents = {}
@@ -49,16 +52,24 @@ def load(path):
         if v is None or (isinstance(v, str) and v.strip().upper() == "TBD"):
             currents[str(net)] = None
         else:
-            currents[str(net)] = float(v)
-    layers = [LayerRule(layer=_need(d, "layers", "layer"), no_tracks=bool(d.get("no_tracks", False)),
-                        forbidden_netclasses=list(d.get("forbidden_netclasses") or []), source=SOURCE)
-              for d in _items(data, "layers")]
-    pours = [PourRule(net=_need(d, "pours", "net"), layers=list(_need(d, "pours", "layers")),
-                      min_neck_mm=float(d.get("min_neck_mm", DEFAULT_NECK_MM)),
-                      feeds_blocks=list(d.get("feeds_blocks") or []),
-                      one_piece=bool(d.get("one_piece", True)), priority=int(d.get("priority", 0)),
-                      source=SOURCE)
-             for d in _items(data, "pours")]
+            try:
+                currents[str(net)] = float(v)
+            except (TypeError, ValueError):
+                raise ValueError("board_rules.yaml: currents['%s'] must be a number or TBD, got %r" % (net, v))
+    try:
+        layers = [LayerRule(layer=_need(d, "layers", "layer"), no_tracks=bool(d.get("no_tracks", False)),
+                            forbidden_netclasses=list(d.get("forbidden_netclasses") or []), source=SOURCE)
+                  for d in _items(data, "layers")]
+        pours = [PourRule(net=_need(d, "pours", "net"), layers=list(_need(d, "pours", "layers")),
+                          min_neck_mm=float(d.get("min_neck_mm", DEFAULT_NECK_MM)),
+                          feeds_blocks=list(d.get("feeds_blocks") or []),
+                          one_piece=bool(d.get("one_piece", True)), priority=int(d.get("priority", 0)),
+                          source=SOURCE)
+                 for d in _items(data, "pours")]
+    except (TypeError, ValueError) as ex:
+        if str(ex).startswith("board_rules.yaml"):
+            raise
+        raise ValueError("board_rules.yaml: bad value in layers/pours (%s)" % ex)
     return {"currents": currents, "layers": layers, "pours": pours,
             "sides": {str(k): v for k, v in _section(data, "sides", dict).items()},
             "sensitive": list(_section(data, "sensitive", list)),

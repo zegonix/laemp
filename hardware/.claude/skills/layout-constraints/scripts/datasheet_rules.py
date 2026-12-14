@@ -15,7 +15,10 @@ def _entries(path):
     path = Path(path)
     if not path.is_file():
         return []
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+    except yaml.YAMLError as ex:
+        raise ValueError("datasheet_rules.yaml: cannot parse YAML (%s)" % str(ex).replace("\n", " "))
     if isinstance(data, dict):
         data = data.get("rules") or []
     if not isinstance(data, list):
