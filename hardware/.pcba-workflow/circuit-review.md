@@ -2,7 +2,7 @@
 
 - Project: laemp (RGBW lamp, Raspberry Pi Pico W/2W)
 - Revision: `main`, uncommitted working tree, 2026-12-10
-- Status: `BLOCKED`. F-01 to F-04 are fixed; F-05 to F-09 are still open. The missing-parts audit of 2026-12-10 adds M-01 to M-13 (see below).
+- Status: `BLOCKED`. F-01 to F-04 are fixed; F-05 to F-09 are still open. The board was routed on 2026-12-14 (see "Corrections applied (2026-12-14)"). The missing-parts audit of 2026-12-10 adds M-01 to M-13 (see below).
 - Electrical source of truth: `hardware/laemp_pcb/laemp/laemp.kicad_sch` (root) and `power.kicad_sch` (sub-sheet). No generator.
   - `laemp.kicad_sch` sha256 `F55610EE…12BD3`
   - `power.kicad_sch` sha256 `A7C06090…A821`
@@ -320,6 +320,53 @@ Red cell input current at full output is about 0.56 A, so Q1 dissipates about 20
 - `laemp.kicad_pcb` `6C506E11…`
 
 **Still to verify:** measure the red string V_f at 1 mA on hardware (as before). With the switch in place, that measurement no longer gates the design.
+
+## Corrections applied (2026-12-14, authorized by the user: "route the PCB and fix the issue")
+
+Fixes from the kicad-happy review of 2026-12-14, followed by routing the board.
+
+**Schematic** (`laemp.kicad_sch`, `power.kicad_sch`, `laemp.kicad_pro`):
+
+| Change | Detail |
+|---|---|
+| D19 moved | The TVS now sits on the F1–D18 node (`Net-(D18-A)`), directly after the fuse, instead of on +24V. It is bidirectional (SMBJ24CA), so sitting before the reverse-polarity diode is fine, and it clamps the connector side |
+| Test points TP1–TP6 | `TestPoint_Pad_D2.0mm`, excluded from the BOM, on +24V, +15V, +5V, +3V3, GND and GND (M-12) |
+| Stale sheet removed | The duplicate top-level "power" sheet `bf500757…` was removed from `laemp.kicad_pro`, along with its 88 instance blocks in `power.kicad_sch` |
+| Net classes | **Power:** 0.8 mm track, 0.2 mm clearance, 0.8/0.4 vias. Covers +24V, +15V, `Net-(Q1-D)`, the input-chain nets and the four boost SW/anode nets. **LED:** 0.5 mm, for the `LED_*` and LED die nets. **Supply:** 0.4 mm, for +5V, +3V3 and VSYS |
+
+- **Connectivity delta:** 6 parts added (TP1–TP6). 7 pins changed: D19.1 moved from +24V to `Net-(D18-A)`, and the six TP pins were added. No other merges.
+- **ERC:** 35 before, 35 after.
+
+**PCB** (`laemp.kicad_pcb`):
+
+| Area | What was done |
+|---|---|
+| Placement | D18 moved to the top at (140, 59.5). F1 is on top at (140, 51.4), with D19 beside it at (147.75, 55.3). C24 moved to (133.5, 58.6) on the bottom. TP1–TP6 sit on the bottom. Six fiducials were added: FID1–3 on top, FID4–6 on the bottom |
+| Hand-routed power | J2 → F1 → D18 on F.Cu (1.5–2 mm). U1 VIN, SW and input capacitors. The +24V trunk to U5 runs along the top edge. U5 SW, BOOT and VIN. +15V uses an F.Cu corridor pour from U1 down to the boost cells, plus the existing cell pour. The red-cell feed `Net-(Q1-D)` now runs as 1.0 mm B.Cu track; its F.Cu pour was removed |
+| Boost cells (×4) | Each has an EP tie to pin 3, 2 thermal vias in the EP, a short COMP track, FB routed over the top layer to Rsense, and a shared GND via for Ccomp and Rsense. The EP vias are in the pad: have them tented or plugged |
+| Pico GND pads | The 5 in-pad vias in each of A1:8 and A1:33 were removed. Vias now sit beside pads 8, 13, 23 and 33. A1 and J3 GND pads use solid zone connection |
+| GND | Vias at 25 small GND pads. 49 edge-stitching vias. 3 vias tie the F.Cu GND area under the Pico to the B.Cu plane |
+| Signals | Routed with Freerouting 2.6 (DSN/SES), with the power copper locked and the corridor and cell pours kept clear. Afterwards, power and LED segments the router had thinned to 0.15 mm were widened to the class width wherever clearance allowed |
+
+**Verification (repo files, after the change):**
+- DRC with schematic parity:
+  - 0 unconnected items and 0 parity issues.
+  - Errors: only the 2 inherent A1 paste-pad `items_not_allowed` errors (the module's own antenna keepout).
+  - Warnings: 48 silk-over-copper, 46 silk-overlap and 1 `lib_footprint_mismatch`. All silkscreen warnings are still open.
+- Copper: 325 vias. Power tracks are 0.3–2.0 mm wide, except 1.2 mm of necks at pads. LED strings: 879 mm at 0.5 mm and 142 mm at 0.15 mm in tight bundles. At 0.36 A, the 0.15 mm sections rise about 3 °C (IPC-2221, 1 oz outer layer) and drop under 0.1 V; acceptable, but widen them if they are re-routed.
+- Renders: 2D per-layer views and 3D top/bottom renders checked. No routing crosses the Pico antenna keepout.
+
+**Hashes after the change:**
+- `laemp.kicad_sch` `29FE5FB4…`
+- `power.kicad_sch` `0CED086F…`
+- `laemp.kicad_pro` `5988B054…`
+- `laemp.kicad_pcb` `9DC8214C…`
+
+**Still open:**
+- MPNs (M-09).
+- The silkscreen clean-up.
+- A thermal check of U1 and the drivers on the first board (F-06).
+- Ask the fab to tent or plug the boost-EP and LED-pad thermal vias.
 
 ## Approved design decisions and waivers
 
