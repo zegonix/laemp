@@ -140,8 +140,8 @@ def _build(cls, d):
         v = d.get(f.name)
         if f.name == "source":
             v = Source(**v) if isinstance(v, dict) else None
-        elif f.name == "pads" and v is not None:
-            v = [tuple(p) for p in v]
+        elif f.name == "pads" and isinstance(v, list):
+            v = [tuple(p) if isinstance(p, list) else p for p in v]
         kwargs[f.name] = v
     return cls(**kwargs)
 
@@ -156,9 +156,33 @@ def load_constraints(path):
     return Constraints(**kwargs)
 
 
+_NULLABLE = {"current_a", "layers_allowed", "side", "sw_net"}
+_LIST_FIELDS = {"members", "pads", "feeds_blocks", "layers", "forbidden_netclasses"}
+
+
+def _lst(v):
+    return v if isinstance(v, (list, tuple)) else []
+
+
 def validate(c, board_refs, board_nets):
-    """Return error strings; empty list means valid."""
+    """Return error strings; empty list means valid. Never raises on a loaded file."""
     errs = []
+
+    for section in _SECTIONS:
+        for i, rule in enumerate(getattr(c, section) or []):
+            for f in fields(rule):
+                if f.name == "source":
+                    continue
+                v = getattr(rule, f.name)
+                if v is None and f.name not in _NULLABLE:
+                    errs.append(f"missing field {section}[{i}].{f.name}")
+                elif (f.name in _LIST_FIELDS and v is not None
+                      and not isinstance(v, (list, tuple))):
+                    errs.append(f"field {section}[{i}].{f.name} must be a list")
+    for name in ("flow", "fixed"):
+        v = getattr(c, name)
+        if v is not None and not isinstance(v, list):
+            errs.append(f"field {name} must be a list")
 
     def src(where, rule):
         s = rule.source
@@ -169,14 +193,20 @@ def validate(c, board_refs, board_nets):
                         f"{sorted(SOURCE_KINDS)}")
 
     def ref(where, r):
+        if r is None:
+            return
         if r not in board_refs:
             errs.append(f"{where}: unknown part '{r}' (not on the board)")
 
     def net(where, n):
+        if n is None:
+            return
         if n not in board_nets:
             errs.append(f"{where}: unknown net '{n}' (not on the board)")
 
     def side(where, s):
+        if s is None:
+            return
         if isinstance(s, str) and s.startswith("net:"):
             net(where, s[4:])
         else:
@@ -186,12 +216,17 @@ def validate(c, board_refs, board_nets):
         w = f"block {b.id}"
         src(w, b)
         ref(w + " anchor", b.anchor)
-        for m in b.members:
+        for m in _lst(b.members):
             ref(w + " member", m)
     for lp in c.loops:
         w = f"loop {lp.id}"
         src(w, lp)
-        for pad in lp.pads:
+        for j, pad in enumerate(_lst(lp.pads)):
+            if (not isinstance(pad, (list, tuple)) or len(pad) != 2
+                    or not all(isinstance(x, str) for x in pad)):
+                errs.append(f"{w}: malformed pad entry pads[{j}] {pad!r} "
+                            "(expected [ref, pad_number])")
+                continue
             ref(w + " pad", pad[0])
         if lp.sw_net:
             net(w + " sw_net", lp.sw_net)
@@ -219,6 +254,7 @@ def validate(c, board_refs, board_nets):
         w = f"heat {h.ref}"
         src(w, h)
         ref(w, h.ref)
-    for r in c.fixed:
+    for r in _lst(c.fixed):
         ref("fixed", r)
     return errs
+

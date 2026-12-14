@@ -89,6 +89,38 @@ class ConstraintTests(unittest.TestCase):
         for name in ["XA", "XL", "XSW", "XK1", "XK2", "XFB", "XKA", "XPOUR", "XH", "XFIX"]:
             self.assertIn(name, errs)
 
+    def _edited(self, mutate):
+        p = self.tmp / "c.yaml"
+        save_constraints(sample_constraints(), p)
+        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+        mutate(data)
+        p.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        return validate(load_constraints(p), ALL_REFS, ALL_NETS)
+
+    def test_validate_reports_missing_members_without_raising(self):
+        errs = self._edited(lambda d: d["blocks"][0].pop("members"))
+        self.assertIn("missing field blocks[0].members", errs)
+
+    def test_validate_reports_missing_pads_without_raising(self):
+        errs = self._edited(lambda d: d["loops"][0].pop("pads"))
+        self.assertIn("missing field loops[0].pads", errs)
+
+    def test_validate_reports_bad_pad_entries_without_raising(self):
+        def mut(d):
+            d["loops"][0]["pads"] = ["U1", [], ["U1"], ["U1", "1", "x"], ["U1", "1"]]
+        errs = self._edited(mut)
+        for j in range(4):
+            self.assertTrue(any(f"pads[{j}]" in e for e in errs), errs)
+        self.assertFalse(any("pads[4]" in e for e in errs))
+
+    def test_nullable_fields_may_be_omitted(self):
+        def mut(d):
+            d["nets"][0].pop("current_a")
+            d["nets"][0].pop("layers_allowed")
+            d["blocks"][0].pop("side")
+            d["loops"][0].pop("sw_net")
+        self.assertEqual(self._edited(mut), [])
+
     def test_tbd_lists_nets_without_current(self):
         c = sample_constraints(); c.nets[0].current_a = None
         self.assertEqual(c.tbd, ["VIN", "FB"])
@@ -96,4 +128,5 @@ class ConstraintTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 
