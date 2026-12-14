@@ -14,6 +14,8 @@ import pcbnew as pn  # noqa: E402
 import rc_common  # noqa: E402
 import route_audit  # noqa: E402
 
+FALLBACK_EDGE_CLEARANCE_MM = 0.5
+
 
 class GateCtx:
     def __init__(self, board_path, neck=1.2):
@@ -83,6 +85,29 @@ class GateCtx:
     def class_width(self, net):
         cl = self.rc.classes.get(self.netclass_of(net), self.rc.classes["Default"])
         return float(cl.get("track_width") or 0.2)
+
+    def edge_clearance_mm(self):
+        """Copper-to-edge clearance: the project's rule (.kicad_pro), else the board's design settings, else 0.5 mm."""
+        pro = self.path.with_suffix(".kicad_pro")
+        if pro.is_file():
+            try:
+                v = json.loads(pro.read_text(encoding="utf-8"))["board"]["design_settings"]["rules"][
+                    "min_copper_edge_clearance"]
+                if v and float(v) > 0:
+                    return float(v)
+            except (KeyError, ValueError, TypeError):
+                pass
+        v = pn.ToMM(self.board.GetDesignSettings().m_CopperEdgeClearance)
+        return v if v > 0 else FALLBACK_EDGE_CLEARANCE_MM
+
+    def board_area(self):
+        """Edge.Cuts interior deflated by the copper-to-edge clearance, or None when there is no closed outline."""
+        area = pn.SHAPE_POLY_SET()
+        if not self.board.GetBoardPolygonOutlines(area, True) or area.OutlineCount() == 0:
+            return None
+        area.Deflate(int(round(pn.FromMM(self.edge_clearance_mm()))), pn.CORNER_STRATEGY_CHAMFER_ALL_CORNERS,
+                     int(round(pn.FromMM(0.01))))
+        return area
 
     def layer_id(self, name):
         """Layer id, or -1 when the board has no such (enabled) layer."""

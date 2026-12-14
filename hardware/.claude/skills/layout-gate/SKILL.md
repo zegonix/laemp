@@ -20,22 +20,23 @@ Exit 0 = every check ran and passed, 1 = a check failed, 2 = error (missing file
 part or net the board does not have: regenerate constraints, the gate refuses stale rules; library callers get
 `gate.StaleConstraints`), 3 = incomplete (nothing failed, but a check was skipped by `--no-drc`).
 
-Stages: `routed` (default) runs every check below. `placement` runs `loops` (pad-centre polygons), `proximity` and
-`courtyards`. `--no-drc` skips only the slow kicad-cli DRC for quick iteration; the report says "DRC skipped", JSON has
+Stages: `routed` (default) runs every check below. `placement` runs `loops` (pad-centre polygons), `proximity`,
+`courtyards` and `outline`. `--no-drc` skips only the slow kicad-cli DRC for quick iteration; the report says "DRC skipped", JSON has
 `"skipped": ["drc"]` and `"passed": false`, and the exit code is never 0. Never accept a board on a `--no-drc` run.
 
 ## Checks (routed stage)
 
 | name | passes when |
 |---|---|
-| `width` | every track is at least its net rule's `min_width_mm` (net-class width for nets without a rule or with unknown current); short pad necks (<= 1.2 mm) exempt |
+| `width` | every track is at least its net rule's `min_width_mm` (net-class width for nets without a rule or with unknown current). Only true necks are exempt: an end segment <= 1.2 mm at a pad narrower than the required width, whose run has a body at the required width (another segment, or the wide copper it joins). A short thin run between big pads fails |
 | `mixed_width` | no run changes width except necks at fine-pitch pads (<= 1.2 mm) |
 | `routing` | 0 detours, 0 via hops, 0 single-layer vias, 0 acute corners (90 degree corners are only noted) |
 | `layers` | no track on a `no_tracks` layer, no forbidden net class on a layer, nets stay on `layers_allowed`; a rule for a layer the board lacks is noted, not failed (2-layer boards work) |
-| `loops` | every switching loop's polygon area is within `max_area_mm2` (value = worst area/limit ratio). Placement stage: polygon through the loop pad centres. Routed stage: legs follow the net's copper (shortest track/via path), and the `sw_net` total track length is within `max_sw_len_mm` |
+| `loops` | every switching loop's area is within `max_area_mm2` (value = worst area/limit ratio); the area is that of the union of the polygon's lobes, so a figure-8 pad order is not under-reported. Placement stage: polygon through the loop pad centres. Routed stage: legs follow the net's copper (shortest track/via path), and the `sw_net` total track length is within `max_sw_len_mm`. Every ref in `loops_unknown` (a switching regulator without a loop rule) is a failing offender: the check never passes on zero loops while switching regulators exist |
 | `proximity` | every `keep_near` pad is within `max_mm` (pad centre to pad centre, nearest pad of the part to the target pad; a target pad that does not exist fails) and every `keep_apart` pair is at least `min_mm` apart edge to edge (courtyards, or the copper of `net:<name>`); offenders named `A~B` |
-| `pours` | each pour rule has a filled zone on every rule layer the board has, fed pads are covered by the fill, `one_piece` fills are one outline, and fed pads are joined by copper at least `min_neck_mm` wide |
+| `pours` | each pour rule has a filled zone on every rule layer the board has and `one_piece` fills are one outline; for block pours (`feeds_blocks`) the fed pads are also covered by the fill and joined by copper at least `min_neck_mm` wide (whole-board pours skip these two: a fill cut by tracks is normal) |
 | `courtyards` | no two footprints on the same side have overlapping courtyards; offenders named `REF1~REF2` |
+| `outline` | every courtyard lies inside Edge.Cuts deflated by the copper-to-edge clearance; offender = ref. Locked parts outside (a connector overhanging on purpose) are noted, not failed |
 | `drc` | `kicad-cli` DRC with schematic parity and zone refill has no item beyond `waivers.yaml` counts |
 
 ## Read the report
@@ -48,6 +49,8 @@ net-class width only, never reported as sized; fill in `current_a` in `constrain
 
 `waivers.yaml` lists accepted DRC items (`type`, `count`, `ref`, `note`); without `--waivers` there are none.
 Waivers apply to the DRC check only, by type and count. A waiver larger than the items present is reported.
+Unconnected and schematic-parity items can never be waived (the gate requires 0 of each); such a waiver is ignored
+and the report says so.
 
 ## Extending
 

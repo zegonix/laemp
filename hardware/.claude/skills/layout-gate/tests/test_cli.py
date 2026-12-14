@@ -76,9 +76,9 @@ class CliTests(unittest.TestCase):
     def test_stage_registries(self):
         names = lambda st: [r.name for r in gate.run_gate(self.board, constraints.load_constraints(self.cfile), [], st,
                                                           skip_drc=True)]
-        self.assertEqual(names("placement"), ["loops", "proximity", "courtyards"])
+        self.assertEqual(names("placement"), ["loops", "proximity", "courtyards", "outline"])
         self.assertEqual(names("routed"), ["width", "mixed_width", "routing", "layers", "loops", "proximity",
-                                           "pours", "courtyards", "drc"])
+                                           "pours", "courtyards", "outline", "drc"])
 
     def test_empty_stage_reports_no_checks_registered(self):
         buf = io.StringIO()
@@ -108,13 +108,17 @@ class CliTests(unittest.TestCase):
         d = [r for r in res if r.name == "drc"][0]
         self.assertNotIn("DRC skipped", d.notes)
         self.assertIsInstance(d.value, int)
-        # every item the unwaived gate reports can be waived away
+        # every DRC violation can be waived away; unconnected and parity items never (spec: 0 of each)
         types = {o.what: 0 for o in d.offenders}
         for o in d.offenders:
             types[o.what] += 1
         w = [drc.Waiver(t, n, None, "test") for t, n in types.items()]
         res2 = gate.run_gate(self.board, c, w, "routed")
-        self.assertTrue([r for r in res2 if r.name == "drc"][0].passed)
+        d2 = [r for r in res2 if r.name == "drc"][0]
+        self.assertTrue({o.what for o in d2.offenders} <= {"unconnected", "parity"}, d2.offenders)
+        self.assertEqual(d2.passed, not (types.get("unconnected") or types.get("parity")))
+        if types.get("unconnected"):
+            self.assertTrue(any("ignored" in n for n in d2.notes))
 
 
 if __name__ == "__main__":

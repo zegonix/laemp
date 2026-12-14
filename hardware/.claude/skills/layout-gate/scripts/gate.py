@@ -31,9 +31,10 @@ def _loops_routed(g, c):
 
 
 CHECKS = {
-    "placement": [_loops_placement, proximity.check_proximity, courtyards.check_courtyards],
+    "placement": [_loops_placement, proximity.check_proximity, courtyards.check_courtyards, courtyards.check_outline],
     "routed": [widths.check_min_width, widths.check_mixed, routing.check_routing, layers.check_layers,
-               _loops_routed, proximity.check_proximity, pours.check_pours, courtyards.check_courtyards],
+               _loops_routed, proximity.check_proximity, pours.check_pours, courtyards.check_courtyards,
+               courtyards.check_outline],
 }
 DRC_STAGES = {"routed"}
 
@@ -65,7 +66,7 @@ def run_gate(board, c, waivers, stage, skip_drc=False):
         raise ValueError("unknown stage %r (expected one of %s)" % (stage, sorted(CHECKS)))
     board = Path(board)
     g = gatectx.GateCtx(board)
-    errs = cons.validate(c, g.refs(), g.nets())
+    errs = cons.validate(c, g.refs(), g.nets(), cons.pad_table(g.rc.fps))
     if errs:
         raise StaleConstraints(errs)
     results = [chk(g, c) for chk in CHECKS[stage]]

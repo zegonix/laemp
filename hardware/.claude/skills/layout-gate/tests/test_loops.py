@@ -83,6 +83,33 @@ class LoopTests(unittest.TestCase):
             self.assertFalse(r.passed)
             self.assertIn("loop LP1 has <3 distinct pads, area not checked", r.offenders[0].detail)
 
+    def test_figure_eight_area_is_the_lobe_sum(self):                       # final review I1
+        # A B D C crosses itself: two 4 x 2.5 mm triangles with apex at the centre; signed shoelace gives 0
+        self.loop.pads = [("RA", "1"), ("RB", "1"), ("RD", "1"), ("RC", "1")]
+        poly = loops.loop_polygon(self.g(), self.loop, routed=False)
+        self.assertAlmostEqual(testing.shoelace(poly), 0.0, delta=0.01)
+        self.assertAlmostEqual(loops.polygon_area(poly), 10.0, delta=0.05)
+        self.loop.max_area_mm2 = 8
+        r = loops.check_loops(self.g(), _fx.cons_loops([self.loop]), routed=False)
+        self.assertFalse(r.passed)
+        self.assertIn("10.00 mm2", r.offenders[0].detail)
+
+    def test_polygon_area_plain_and_degenerate(self):
+        self.assertAlmostEqual(loops.polygon_area([(0, 0), (4, 0), (4, 5), (0, 5)]), 20.0, delta=1e-6)
+        self.assertEqual(loops.polygon_area([(0, 0), (4, 0)]), 0.0)
+        self.assertAlmostEqual(loops.polygon_area([(0, 0), (4, 0), (4, 0), (0, 0)]), 0.0)
+
+    def test_switching_regulator_without_loop_fails(self):                  # final review C2
+        c = _fx.cons_loops([])
+        self.assertTrue(loops.check_loops(self.g(), c, routed=False).passed)
+        c.loops_unknown = ["RA"]
+        for routed in (False, True):
+            r = loops.check_loops(self.g(), c, routed=routed)
+            self.assertFalse(r.passed)
+            self.assertEqual([o.what for o in r.offenders], ["RA"])
+            self.assertIn("switching regulator RA has no loop rule", r.offenders[0].detail)
+            self.assertIsNotNone(r.offenders[0].x)
+
     def test_duplicate_consecutive_pads_dropped(self):
         self.loop.pads = [("RA", "1"), ("RA", "1")] + self.loop.pads[1:]
         poly = loops.loop_polygon(self.g(), self.loop, routed=False)

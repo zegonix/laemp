@@ -15,6 +15,22 @@ def _shoelace(pts):
     return 0.5 * sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
 
 
+def polygon_area(pts):
+    """Enclosed area (mm2) of a closed polygon that may cross itself: the area of the union of its lobes. The signed
+    shoelace lets the lobes of a figure-8 cancel; here the outline is simplified (self-intersections resolved) and the
+    resulting outlines are summed (holes subtracted). Shared by pcb-place and pcb-route (ruling R1)."""
+    if len(pts) < 3:
+        return 0.0
+    ch = pn.SHAPE_LINE_CHAIN()
+    for x, y in pts:
+        ch.Append(pn.VECTOR2I(int(round(pn.FromMM(x))), int(round(pn.FromMM(y)))))
+    ch.SetClosed(True)
+    ps = pn.SHAPE_POLY_SET()
+    ps.AddOutline(ch)
+    ps.Simplify()
+    return pn.ToMM(pn.ToMM(ps.Area())) if ps.OutlineCount() else 0.0
+
+
 def _loop_pads(g, loop):
     """(ref, num, pad) in loop order; consecutive duplicates (same pad, or a pad at the same spot such as an
     exposed pad numbered twice) are dropped, including the wrap-around one."""
@@ -115,15 +131,29 @@ def sw_node_length(g, net):
     return sum(dist(P(t.GetStart()), P(t.GetEnd())) for t in g.tracks_of_net(net))
 
 
+def _anchor_xy(g, ref):
+    for f in g.rc.fps:
+        if f.GetReference() == ref:
+            x, y = P(f.GetPosition())
+            return round(x, 3), round(y, 3)
+    return None, None
+
+
 def check_loops(g, c, routed):
+    """Loop area per loop rule (union of lobes), switch-node length once routed, and one failing offender per
+    switching regulator in c.loops_unknown: a board with switching regulators never passes on zero loop rules."""
     offenders, worst, notes = [], 0.0, []
     reported_sw = set()
+    for ref in getattr(c, "loops_unknown", None) or []:
+        x, y = _anchor_xy(g, ref)
+        offenders.append(Offender(ref, x, y, "switching regulator %s has no loop rule (add one to board_rules.yaml "
+                                             "`loops:` or fix the pin names, then rebuild the constraints)" % ref))
     for lp in c.loops:
         if len(_loop_pads(g, lp)) < 3:
             offenders.append(Offender(lp.id, None, None, "loop %s has <3 distinct pads, area not checked" % lp.id))
             continue
         poly = loop_polygon(g, lp, routed)
-        area = abs(_shoelace(poly)) if len(poly) >= 3 else 0.0
+        area = polygon_area(poly)
         limit = float(lp.max_area_mm2)
         ratio = area / limit if limit > 0 else (float("inf") if area > 0 else 0.0)
         worst = max(worst, ratio)

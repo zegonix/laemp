@@ -54,6 +54,39 @@ class WidthTests(unittest.TestCase):
         r = widths.check_min_width(gatectx.GateCtx(self.board), _fx.cons([_fx.net_rule("VOUT", None, 0.5)]))
         self.assertTrue(any("no tracks, not checked" in n for n in r.notes))
 
+    def test_short_thin_run_between_big_pads_is_not_a_neck(self):          # final review I9
+        # two 1206 caps side by side, a 1.2 mm thin run joins their pads directly: no wide body, big pads
+        cap = ("Capacitor_SMD", "C_1206_3216Metric")
+        testing.add_fp(self.board, "C8", *cap, (10, 8), nets={"1": "GND", "2": "VOUT"})
+        a = _fx.pad_pos(self.board, "C8", "2")
+        testing.add_fp(self.board, "C9", *cap, (a[0] + 1.2 + (a[0] - 10), 8), nets={"1": "VOUT", "2": "GND"})
+        b = _fx.pad_pos(self.board, "C9", "1")
+        self.assertAlmostEqual(b[0] - a[0], 1.2, delta=1e-3)
+        testing.add_track(self.board, "VOUT", [a, b], 0.3)
+        g = gatectx.GateCtx(self.board)
+        from rc_common import pad_min_dim
+        import pcbnew as pn
+        self.assertGreater(pad_min_dim(g.pad("C9", "1"), pn.F_Cu), 0.8)
+        r = widths.check_min_width(g, _fx.cons([_fx.net_rule("VOUT", 2.0, 0.8)]))
+        self.assertFalse(r.passed)
+        self.assertEqual({o.what for o in r.offenders}, {"VOUT"})
+
+    def test_thin_neck_into_fine_pitch_pad_with_wide_body_passes(self):
+        p = _fx.pad_pos(self.board, "U2", "8")                       # SOIC pad, 0.6 mm wide: below the 1.0 mm rule
+        neck = (p[0] + 1.1, p[1])                                    # the pad reaches 0.975 mm out: body starts outside
+        testing.add_track(self.board, "VOUT", [p, neck], 0.3)
+        testing.add_track(self.board, "VOUT", [neck, (neck[0] + 4.0, p[1])], 1.0)
+        g = gatectx.GateCtx(self.board)
+        c = _fx.cons([_fx.net_rule("VOUT", 2.0, 1.0)])
+        self.assertTrue(widths.check_min_width(g, c).passed, widths.check_min_width(g, c).offenders)
+
+    def test_thin_run_at_fine_pitch_pad_without_body_fails(self):
+        p = _fx.pad_pos(self.board, "U2", "8")
+        testing.add_track(self.board, "VOUT", [p, (p[0] + 0.9, p[1])], 0.3)    # short, but the whole run is thin
+        testing.add_track(self.board, "VOUT", [(p[0] + 0.9, p[1]), (p[0] + 4.9, p[1])], 0.3)
+        g = gatectx.GateCtx(self.board)
+        self.assertFalse(widths.check_min_width(g, _fx.cons([_fx.net_rule("VOUT", 2.0, 1.0)])).passed)
+
     def test_mixed_width_zero_allowed_beyond_neck(self):
         a = _fx.pad_pos(self.board, "C2", "1")
         b = _fx.pad_pos(self.board, "C3", "1")

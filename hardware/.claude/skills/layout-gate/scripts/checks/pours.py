@@ -99,6 +99,9 @@ def _fed_pads(g, rule, blocks):
 
 
 def check_pours(g, c):
+    """Per rule layer: a zone exists and has a fill; one_piece when set. A block pour (feeds_blocks) also needs every
+    fed pad covered and the fed pads joined at min_neck_mm. A whole-board pour (no feeds_blocks) skips the per-pad
+    coverage and neck checks: an outer fill cut by tracks is normal, and the routed connectivity is the DRC's job."""
     offenders, notes = [], []
     for r in c.pours:
         fed_all = _fed_pads(g, r, c.blocks)
@@ -114,7 +117,7 @@ def check_pours(g, c):
             if fill.OutlineCount() == 0:
                 offenders.append(Offender(r.net, None, None, "zone of net %s on %s has no fill" % (r.net, name)))
                 continue
-            pads = [p for p in fed_all if p.IsOnLayer(lid)]
+            pads = [p for p in fed_all if p.IsOnLayer(lid)] if r.feeds_blocks else []
             uncovered = []
             for p in pads:
                 if not _touches(fill, _pad_poly(p, lid, COVER_EPS_MM)):
