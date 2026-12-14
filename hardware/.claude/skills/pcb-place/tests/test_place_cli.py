@@ -168,7 +168,16 @@ class PlaceCliTest(unittest.TestCase):
         self.assertIn("two blocks", out)
 
     def test_cli_unassigned_part_is_an_obstacle(self):
-        testing.add_fp(self.board, "R3", "Resistor_SMD", "R_0603_1608Metric", (9, 22), nets={"1": "SIG_A", "2": "GND"})
+        # run 1 without R3 finds where the U1 block lands; R3 then sits exactly on U1's placed courtyard (binding spot)
+        rc0, out0 = run_place(self.board, self.cfile, self.tmp / "probe")
+        self.assertEqual(rc0, 0, out0)
+        probe = pn.LoadBoard(str(self.tmp / "probe" / "proj" / "proj.kicad_pcb"))
+        u1 = next(f for f in probe.GetFootprints() if f.GetReference() == "U1")
+        spot = (pn.ToMM(u1.GetPosition().x), pn.ToMM(u1.GetPosition().y))
+        testing.add_fp(self.board, "R3", "Resistor_SMD", "R_0603_1608Metric", spot, nets={"1": "SIG_A", "2": "GND"})
+        r3_probe = geom.courtyard_rect(next(f for f in pn.LoadBoard(str(self.board)).GetFootprints()
+                                            if f.GetReference() == "R3"))
+        self.assertTrue(geom.overlaps(r3_probe, geom.courtyard_rect(u1)))   # without obstacle handling this would overlap
         before = pose_of(self.board, "R3")
         rc, out = run_place(self.board, self.cfile, self.work)
         self.assertEqual(rc, 0, out)
@@ -221,6 +230,23 @@ class PlaceCliTest(unittest.TestCase):
         self.assertRegex(md, r"\| R2 \| U2\.8 \|.*cross-block, checked by gate")
         self.assertNotRegex(md, r"\| L1 \| C1\.1 \|.*checked by gate")
         self.assertNotRegex(md, r"\| C3 \| U1\.5 \|.*checked by gate")
+
+    def run_script(self, *args):
+        return subprocess.run([str(config.kicad_python()), "-I", "-W", "ignore", str(Path(place.__file__))] + list(args),
+                              capture_output=True, text=True)
+
+    def test_script_usage_error_keeps_message(self):
+        proc = self.run_script(str(self.board), "--work", str(self.tmp / "u"))        # --constraints missing
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("usage:", proc.stderr)
+        self.assertIn("--constraints", proc.stderr)
+        self.assertNotRegex(proc.stdout + proc.stderr, r"memory leak|image handler")
+
+    def test_script_error_text_reaches_stderr(self):
+        proc = self.run_script(str(self.tmp / "nope.kicad_pcb"), "--constraints", str(self.cfile),
+                               "--work", str(self.tmp / "e"))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("board not found", proc.stderr)
 
     def test_cli_script_runs_standalone(self):
         script = Path(place.__file__)

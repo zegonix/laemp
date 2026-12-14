@@ -416,20 +416,24 @@ def main_filtered(argv=None):
     try:
         for fd, f in tmp.items():
             os.dup2(f.fileno(), fd)
-        rc = main(argv)
-        sys.stdout.flush()
-        sys.stderr.flush()
-    finally:
+        return main(argv)
+    finally:                    # runs on every path (SystemExit from argparse, KeyboardInterrupt, tracebacks)
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:  # noqa: BLE001
+            pass
         for fd, orig in saved.items():
             os.dup2(orig, fd)
             os.close(orig)
-    for fd, f in tmp.items():
-        f.seek(0)
-        text = f.read().decode("utf-8", "replace")
-        f.close()
-        out = "".join(ln for ln in text.splitlines(True) if not NOISE.search(ln))
-        (sys.stdout if fd == 1 else sys.stderr).write(out)
-    return rc
+        for fd, f in tmp.items():
+            f.seek(0)
+            text = f.read().decode("utf-8", "replace")
+            f.close()
+            out = "".join(ln for ln in text.splitlines(True) if not NOISE.search(ln))
+            stream = sys.stdout if fd == 1 else sys.stderr
+            stream.write(out)
+            stream.flush()
 
 
 if __name__ == "__main__":
