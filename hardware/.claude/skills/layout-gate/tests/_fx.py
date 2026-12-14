@@ -44,6 +44,25 @@ def add_filled_zone(board, net, layer, outline, fills=None):
     testing._edit(board, go)
 
 
+def add_real_zone(board, net, layer, outline, connection="THERMAL"):
+    """Zone refilled by pcbnew.ZONE_FILLER, so the stored fill has real thermal-relief holes and spokes."""
+    from pcbkit import testing
+
+    def go(b):
+        z = pn.ZONE(b)
+        z.SetLayer(b.GetLayerID(layer))
+        ol = pn.SHAPE_LINE_CHAIN()
+        for p in outline:
+            ol.Append(testing._vec(*p))
+        ol.SetClosed(True)
+        z.Outline().AddOutline(ol)
+        z.SetNet(testing._net(b, net))
+        z.SetPadConnection(getattr(pn, "ZONE_CONNECTION_" + connection))
+        b.Add(z)
+        pn.ZONE_FILLER(b).Fill(b.Zones())
+    testing._edit(board, go)
+
+
 def rect(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 

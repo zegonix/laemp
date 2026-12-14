@@ -76,6 +76,13 @@ class LoopTests(unittest.TestCase):
         poly = loops.loop_polygon(self.g(), self.loop, routed=True)
         self.assertAlmostEqual(abs(testing.shoelace(poly)), 20.0, delta=0.1)
 
+    def test_loop_with_fewer_than_three_pads_fails(self):
+        self.loop.pads = [("RA", "1"), ("RA", "1"), ("RB", "1")]
+        for routed in (False, True):
+            r = loops.check_loops(self.g(), _fx.cons_loops([self.loop]), routed=routed)
+            self.assertFalse(r.passed)
+            self.assertIn("loop LP1 has <3 distinct pads, area not checked", r.offenders[0].detail)
+
     def test_duplicate_consecutive_pads_dropped(self):
         self.loop.pads = [("RA", "1"), ("RA", "1")] + self.loop.pads[1:]
         poly = loops.loop_polygon(self.g(), self.loop, routed=False)

@@ -1,4 +1,4 @@
-"""Pour checks: every rule layer has a filled zone, fed pads are covered, one-piece pours are one piece, necks are wide."""
+﻿"""Pour checks: every rule layer has a filled zone, fed pads are covered, one-piece pours are one piece, necks are wide."""
 import sys
 
 sys.dont_write_bytecode = True
@@ -8,9 +8,22 @@ import pcbnew as pn  # noqa: E402
 from pcbkit.results import CheckResult, Offender  # noqa: E402
 from rc_common import P  # noqa: E402
 
+# a fed pad is covered when its copper, grown by this, meets the fill (thermal-relief spokes touch the pad)
+COVER_EPS_MM = 0.05
 
-def _vec(p):
-    return pn.VECTOR2I(int(round(pn.FromMM(p[0]))), int(round(pn.FromMM(p[1]))))
+
+def _pad_poly(pad, lid, grow_mm):
+    poly = pn.SHAPE_POLY_SET(pad.GetEffectivePolygon(lid, pn.ERROR_INSIDE))
+    if grow_mm > 0:
+        poly.Inflate(int(round(pn.FromMM(grow_mm))), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS,
+                     int(round(pn.FromMM(0.005))))
+    return poly
+
+
+def _touches(a, b):
+    inter = pn.SHAPE_POLY_SET(a)
+    inter.BooleanIntersection(b)
+    return inter.OutlineCount() > 0
 
 
 def neck_ok(zone_poly, pads, width_mm):
@@ -23,8 +36,10 @@ def neck_ok(zone_poly, pads, width_mm):
                   int(round(pn.FromMM(0.005))))
     seen = set()
     for pad in pads:
-        v = pad.GetPosition()
-        hit = [i for i in range(p.OutlineCount()) if p.Contains(v, i)]
+        # thermal-relief pads sit in a hole of the fill, joined by spokes: a pad belongs to the outline its copper
+        # (grown by half the neck width, which is what the deflation took off the spoke ends) touches
+        near = _pad_poly(pad, pad.GetLayer(), width_mm / 2.0 + 0.05)
+        hit = [i for i in range(p.OutlineCount()) if _touches(p.UnitSet(i), near)]
         if not hit:
             return False
         seen.add(hit[0])
@@ -74,7 +89,7 @@ def check_pours(g, c):
             pads = [p for p in fed_all if p.IsOnLayer(lid)]
             uncovered = []
             for p in pads:
-                if not fill.Contains(p.GetPosition()):
+                if not _touches(fill, _pad_poly(p, lid, COVER_EPS_MM)):
                     x, y = P(p.GetPosition())
                     uncovered.append(p)
                     offenders.append(Offender(r.net, round(x, 3), round(y, 3), "pad %s.%s not covered by the %s fill on %s" % (

@@ -72,6 +72,12 @@ class ProximityTests(unittest.TestCase):
         self.assertTrue(ok.passed)
         self.assertFalse(bad.passed)
 
+    def test_keep_apart_with_nothing_to_measure_fails(self):
+        r = proximity.check_proximity(self.g(), self.c(apart=[KeepApart("net:NOPE", "U2", 5.0, _fx.SRC)]))
+        self.assertFalse(r.passed)
+        self.assertEqual([o.what for o in r.offenders], ["net:NOPE~U2"])
+        self.assertIn("net:NOPE", r.offenders[0].detail)
+
     def test_keep_apart_net_copper_versus_part(self):
         # SW track 1.5 mm above the U2 courtyard top edge vs min 5
         g = self.g()

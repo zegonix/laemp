@@ -129,8 +129,9 @@ def check_proximity(g, c):
     for k in c.keep_apart:
         a, b = _side(g, k.a), _side(g, k.b)
         if a is None or b is None:
-            notes.append("keep_apart %s~%s: nothing to measure on the board for %s" % (
-                k.a, k.b, k.a if a is None else k.b))
+            offenders.append(Offender("%s~%s" % (k.a, k.b), None, None,
+                                      "nothing to measure on the board for %s (no courtyard or copper), rule not checked"
+                                      % (k.a if a is None else k.b)))
             continue
         d = min(_shape_dist(s1, s2) for s1 in a[0] for s2 in b[0])
         if d < k.min_mm:

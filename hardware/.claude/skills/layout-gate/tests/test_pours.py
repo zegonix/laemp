@@ -1,4 +1,4 @@
-import _paths  # noqa: F401
+﻿import _paths  # noqa: F401
 import sys
 import tempfile
 import unittest
@@ -100,6 +100,35 @@ class PourTests(unittest.TestCase):
         self.assertEqual(g.layer_id("In1.Cu"), -1)
         r = pours.check_pours(g, self.cons(PourRule("GND", ["F.Cu", "B.Cu"], 0.5, [], True, 1, _fx.SRC)))
         self.assertTrue(r.passed, r.offenders)
+
+    def thermal_board(self, connection="THERMAL", third_x=40):
+        board = self.mk()
+        hdr = ("Connector_PinHeader_2.54mm", "PinHeader_1x02_P2.54mm_Vertical")
+        testing.add_fp(board, "J1", *hdr, (10, 10), nets={"1": "VOUT"})
+        testing.add_fp(board, "J2", *hdr, (20, 10), nets={"1": "VOUT"})
+        testing.add_fp(board, "J3", *hdr, (third_x, 10), nets={"1": "VOUT"})
+        _fx.add_real_zone(board, "VOUT", "F.Cu", _fx.rect(5, 5, 25, 16), connection)
+        return board
+
+    def test_thermal_relief_pads_count_as_covered(self):
+        # real refilled zone: each pad sits in a clearance ring joined by spokes, its centre is not in the fill
+        board = self.thermal_board(third_x=15)
+        g = gatectx.GateCtx(board)
+        fill = [z for z in g.rc.zones][0].GetFilledPolysList(g.layer_id("F.Cu"))
+        self.assertFalse(fill.Contains(g.pad("J1", "1").GetPosition()))
+        r = pours.check_pours(g, self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], True, 1, _fx.SRC)))
+        self.assertTrue(r.passed, r.offenders)
+
+    def test_pad_outside_thermal_zone_not_covered(self):
+        board = self.thermal_board()
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], False, 1, _fx.SRC)))
+        self.assertFalse(r.passed)
+        self.assertEqual([o.detail.split()[1] for o in r.offenders if "not covered" in o.detail], ["J3.1"])
+
+    def test_pad_with_no_connection_to_zone_not_covered(self):
+        board = self.thermal_board("NONE", third_x=15)
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(PourRule("VOUT", ["F.Cu"], 0.5, [], False, 1, _fx.SRC)))
+        self.assertFalse(r.passed)
 
     def test_rule_layer_absent_on_board_is_noted_not_failed(self):
         board = self.mk(2)

@@ -119,6 +119,9 @@ def check_loops(g, c, routed):
     offenders, worst, notes = [], 0.0, []
     reported_sw = set()
     for lp in c.loops:
+        if len(_loop_pads(g, lp)) < 3:
+            offenders.append(Offender(lp.id, None, None, "loop %s has <3 distinct pads, area not checked" % lp.id))
+            continue
         poly = loop_polygon(g, lp, routed)
         area = abs(_shoelace(poly)) if len(poly) >= 3 else 0.0
         limit = float(lp.max_area_mm2)
