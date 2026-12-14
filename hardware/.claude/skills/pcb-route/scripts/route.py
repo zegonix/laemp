@@ -40,6 +40,7 @@ from routelog import RouteLog  # noqa: E402
 
 NOISE = re.compile(r"memory leak|image handler")
 CLEANUP_TIMEOUT_S = 1800
+FREEROUTING_ATTEMPTS = 3
 
 
 def plane_layers(c, ctx):
@@ -207,9 +208,15 @@ def _run(a, work, md):
     ctx.save(str(proj_board))
 
     # stage 6: Freerouting
-    fr = freeroute.run(ctx.b, work / "freerouting", planes, passes=a.passes, timeout=a.freerouting_timeout)
+    fr, counts = None, []
+    for attempt in range(1, FREEROUTING_ATTEMPTS + 1):      # Freerouting is not deterministic: a run that leaves
+        fr = freeroute.run(ctx.b, work / ("freerouting-%d" % attempt), planes, passes=a.passes,   # links open is
+                           timeout=a.freerouting_timeout)   # repeated on its own result (the new wiring is unlocked)
+        counts.append(fr["unrouted"])
+        if not fr["unrouted"]:
+            break
     _save(ctx.b, proj_board)
-    md += ["## Stage 6: Freerouting", "", "- unrouted connections after import: %d" % fr["unrouted"],
+    md += ["## Stage 6: Freerouting", "", "- unrouted connections after each run: %s" % ", ".join(map(str, counts)),
            "- log tail:", "", "```", "\n".join(fr["log"].splitlines()[-8:]), "```", ""]
     # stage 7: post-clean
     pc = freeroute.post_clean(proj_board, c, planes)
