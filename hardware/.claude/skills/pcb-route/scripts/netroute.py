@@ -21,6 +21,7 @@ def view(ctx):
         g.path, g.neck, g.rc, g.board = Path(ctx.path), 1.2, ctx, ctx.b
         g._audit = g._chains = g._ncmap = None
         ctx._gate_view = g
+        ctx.netclass_of = g.netclass_of      # clearance of foreign copper needs real classes (LoadBoard -I has none)
     return g
 
 

@@ -22,6 +22,17 @@ def cons(**kw):
     return Constraints(board="proj", **kw)
 
 
+def compact_loop(ctx):
+    """Pull D1/C2 of the boost fixture in (in memory). Its own placement forces a one-layer GND return to wrap
+    round the loop (routed area ~71 mm2), which also walls in the FB pin."""
+    import rc_common
+    for f in ctx.fps:
+        if f.GetReference() == "D1":
+            f.SetPosition(rc_common.V(26.5, 22.0))
+        elif f.GetReference() == "C2":
+            f.SetPosition(rc_common.V(24.0, 29.0))
+
+
 def tracks_of(ctx, net):
     return [t for t in ctx.b.Tracks() if t.GetNetname() == net and t.GetClass() == "PCB_TRACK"]
 

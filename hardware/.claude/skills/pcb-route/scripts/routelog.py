@@ -10,6 +10,7 @@ sys.dont_write_bytecode = True
 class RouteLog:
     routed: List[str] = field(default_factory=list)
     failed: List[Tuple[str, str]] = field(default_factory=list)
+    skipped: List[Tuple[str, str]] = field(default_factory=list)     # candidates deliberately not routed, with reason
 
     def ok(self, net):
         if net not in self.routed:
@@ -22,7 +23,9 @@ class RouteLog:
         for n in other.routed:
             self.ok(n)
         self.failed.extend(other.failed)
+        self.skipped.extend(other.skipped)
         return self
 
     def to_dict(self):
-        return {"routed": list(self.routed), "failed": [[n, r] for n, r in self.failed]}
+        return {"routed": list(self.routed), "failed": [[n, r] for n, r in self.failed],
+                "skipped": [[n, r] for n, r in self.skipped]}

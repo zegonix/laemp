@@ -4,8 +4,15 @@ import sys
 sys.dont_write_bytecode = True
 
 import netroute  # noqa: E402
+import pcbnew as pn  # noqa: E402
+from checks import loops  # noqa: E402
 from rc_common import P, dist  # noqa: E402
 from routelog import RouteLog  # noqa: E402
+
+
+def _shoelace(pts):
+    n = len(pts)
+    return 0.5 * sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
 
 
 def _find_pad(ctx, ref, num):
@@ -44,7 +51,8 @@ def route_loops(ctx, c):
     for lp in c.loops:
         legs += _loop_legs(ctx, lp)
     legs.sort(key=lambda t: (t[0], t[1], t[2].GetParentFootprint().GetReference(), t[2].GetNumber()))
-    allowed = netroute.copper_layers(ctx)
+    # footprints' side first (leg_layers sorts), then the other outer layer; never an inner layer
+    allowed = [l for l in netroute.copper_layers(ctx) if l in (pn.F_Cu, pn.B_Cu)]
     failed = {}
     for _length, net, pa, pb in legs:
         if len({netroute.components(ctx, net, [pa, pb]).find(i) for i in (0, 1)}) == 1:
@@ -60,4 +68,13 @@ def route_loops(ctx, c):
     for _length, net, _pa, _pb in legs:
         if net not in failed:
             log.ok(net)
+    g = netroute.view(ctx)
+    for lp in c.loops:                                   # the routed copper decides the loop area, not the pad centres
+        try:
+            poly = loops.loop_polygon(g, lp, routed=True)
+        except KeyError:
+            continue                                     # a loop pad missing from the board is the gate's finding
+        area = abs(_shoelace(poly)) if len(poly) >= 3 else 0.0
+        if area > float(lp.max_area_mm2):
+            log.fail(lp.id, "routed area %.1f mm² > %.1f mm²" % (area, float(lp.max_area_mm2)))
     return log

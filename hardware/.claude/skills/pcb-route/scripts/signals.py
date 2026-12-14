@@ -100,14 +100,16 @@ def _near_switching(ctx, c, net):
 
 
 def sensitive_nets(ctx, c):
-    """Sorted names: nets named like a feedback node, plus nets of MCU blocks within 10 mm of a switching block.
-    Power nets (net rule, pour, non-Default class, switch node) and ground are never signals."""
+    """(nets to route, [(net, reason)] candidates dropped). Candidates: nets named like a feedback node, plus nets of
+    MCU blocks within 10 mm of a switching block. Power nets (net rule, pour, non-Default class, switch node) and
+    ground are not signals; single-pad nets have nothing to route."""
     count = {}
     for p in ctx.pads:
         if p.GetNetname():
             count[p.GetNetname()] = count.get(p.GetNetname(), 0) + 1
     power = {n.net for n in c.nets} | {p.net for p in c.pours} | {lp.sw_net for lp in c.loops if lp.sw_net}
-    out = {n for n in count if FB_RE.search(n)}
+    fb = {n for n in count if FB_RE.search(n)}
+    out = set(fb)
     for b in c.blocks:
         if b.kind != "mcu":
             continue
@@ -118,8 +120,21 @@ def sensitive_nets(ctx, c):
                     n = p.GetNetname()
                     if n and _near_switching(ctx, c, n):
                         out.add(n)
-    return sorted(n for n in out if count.get(n, 0) >= 2 and n not in power and not GND_RE.search(n)
-                  and netroute.netclass_of(ctx, n) == "Default")
+    keep, skipped = [], []
+    for n in sorted(out):
+        if count.get(n, 0) < 2:
+            skipped.append((n, "single pad, nothing to route"))
+        elif n in fb:
+            keep.append(n)                           # feedback nets are signals whatever their class
+        elif n in power:
+            skipped.append((n, "power net (net rule, pour or switch node), not a signal"))
+        elif GND_RE.search(n):
+            skipped.append((n, "ground net, not a signal"))
+        elif netroute.netclass_of(ctx, n) != "Default":
+            skipped.append((n, "net class %s is not Default, not treated as a signal" % netroute.netclass_of(ctx, n)))
+        else:
+            keep.append(n)
+    return keep, skipped
 
 
 # ---- keep-apart obstacles ------------------------------------------------------------------------------------------
@@ -149,18 +164,30 @@ def _region(ctx, side, mm):
 
 
 def keep_apart_obstacles(ctx, c, net):
-    obs = []
+    """(obstacle polygons, notes). A note names each keep-apart rule whose region already contains a pad of the net
+    itself: such a net cannot meet the rule at that pad, so a routing failure is reported with the rule named."""
+    obs, notes = [], []
+    own = [P(p.GetPosition()) for p in ctx.pads if p.GetNetname() == net]
     for k in c.keep_apart:
         for mine, other in ((k.a, k.b), (k.b, k.a)):
             if _belongs(ctx, mine, net) and not _belongs(ctx, other, net):
-                obs += _region(ctx, other, float(k.min_mm))
-    return obs
+                region = _region(ctx, other, float(k.min_mm))
+                obs += region
+                if any(poly.Contains(V(*pt)) for poly in region for pt in own):
+                    notes.append("a pad of %s lies inside keep-apart %s ~ %s (%.1f mm)" % (net, k.a, k.b, k.min_mm))
+    return obs, notes
 
 
 def route_sensitive(ctx, c):
     log = RouteLog()
     allowed = netroute.copper_layers(ctx)
-    for net in sensitive_nets(ctx, c):
-        netroute.route_net(ctx, net, allowed, netroute.class_width(ctx, net), log,
-                           obstacles=keep_apart_obstacles(ctx, c, net))
+    nets, skipped = sensitive_nets(ctx, c)
+    log.skipped.extend(skipped)
+    for net in nets:
+        obs, notes = keep_apart_obstacles(ctx, c, net)
+        n_before = len(log.failed)
+        netroute.route_net(ctx, net, allowed, netroute.class_width(ctx, net), log, obstacles=obs)
+        if notes and len(log.failed) > n_before:
+            n, why = log.failed[-1]
+            log.failed[-1] = (n, why + "; " + "; ".join(notes))
     return log

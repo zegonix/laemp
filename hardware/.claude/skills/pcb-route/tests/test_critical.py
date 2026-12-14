@@ -21,22 +21,25 @@ class CriticalTests(unittest.TestCase):
         self.tmp = Path(t.name)
         self.board, _ = testing.boost_fixture(self.tmp)
 
-    @staticmethod
-    def compact_loop(ctx):
-        """The fixture places D1/C2 15 mm apart with C2's pads in an order that forces a one-layer GND return to
-        wrap round the loop (routed area ~71 mm2, placement-stage area already 36 mm2 when untangled). Pull them in
-        so a one-layer routed loop can meet the 30 mm2 default (in memory only)."""
-        for f in ctx.fps:
-            if f.GetReference() == "D1":
-                f.SetPosition(rc_common.V(26.5, 22.0))
-            elif f.GetReference() == "C2":
-                f.SetPosition(rc_common.V(24.0, 29.0))
+    compact_loop = staticmethod(_fx.compact_loop)      # a tighter placement a one-layer loop can route within 30 mm2
 
-    def test_untouched_fixture_placement_routes_without_failures(self):
+    def test_untouched_fixture_routes_but_loop_area_failure_is_reported(self):
         ctx = rc_common.Ctx(str(self.board))
         log = critical.route_loops(ctx, _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()]))
-        self.assertEqual(log.failed, [])
-        self.assertEqual(sorted(log.routed), ["GND", "SW", "VOUT"])
+        self.assertEqual(sorted(log.routed), ["GND", "SW", "VOUT"])      # every leg is routed ...
+        self.assertEqual([n for n, _ in log.failed], ["U1_loop"])        # ... but the loop is too big
+        self.assertRegex(log.failed[0][1], r"^routed area \d+\.\d mm² > 30\.0 mm²$")
+        self.assertGreater(len(_fx.tracks_of(ctx, "SW")), 0)             # tracks stay
+
+    def test_loop_legs_never_use_inner_layers(self):
+        d = self.tmp / "four"
+        d.mkdir()
+        board, _ = testing.boost_fixture(d, layers=4)
+        ctx = rc_common.Ctx(str(board))
+        critical.route_loops(ctx, _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()]))
+        trk = list(ctx.b.Tracks())
+        self.assertTrue(trk)
+        self.assertTrue(all(t.GetLayer() in (pcbnew.F_Cu, pcbnew.B_Cu) for t in trk))
 
     def test_loop_legs_routed_wide_and_short(self):
         ctx = rc_common.Ctx(str(self.board))
@@ -44,7 +47,7 @@ class CriticalTests(unittest.TestCase):
         loop = _fx.boost_loop()
         c = _fx.cons(blocks=[_fx.boost_block()], loops=[loop])
         log = critical.route_loops(ctx, c)
-        self.assertEqual(log.failed, [])
+        self.assertEqual(log.failed, [])                 # no leg failure and routed area within the limit
         self.assertEqual(sorted(log.routed), ["GND", "SW", "VOUT"])
         trk = [t for t in ctx.b.Tracks() if t.GetNetname() in {"SW", "VOUT"}]
         self.assertTrue(trk)

@@ -85,6 +85,7 @@ class Ctx:
         self.rules = [z for z in self.zones if z.GetIsRuleArea()] + \
                      [z for f in self.fps for z in f.Zones() if z.GetIsRuleArea()]
         self.classes, self.edge_clr = load_rules(path)
+        self.netclass_of = None                       # optional resolver, see class_of
         self.dead, self.pending_remove, self.fixes = set(), [], []
         o = pn.SHAPE_POLY_SET(); self.b.GetBoardPolygonOutlines(o, True)
         self.outline = o
@@ -110,6 +111,13 @@ class Ctx:
 
     def class_width(self, item):
         return float(self.cls(item).get("track_width") or 0.2)
+
+    def class_of(self, item):
+        """Net class name of an item. self.netclass_of (optional net name -> class name resolver) wins over
+        GetNetClassName(), which is 'Default' for every net when the board is loaded under -I."""
+        if self.netclass_of is not None:
+            return self.netclass_of(item.GetNetname())
+        return item.GetNetClassName()
 
     def class_clr(self, name):
         return float(self.classes.get(name, self.classes["Default"]).get("clearance") or 0.2)
@@ -168,8 +176,8 @@ class Ctx:
         if skip_pads:
             pads = [p for p in pads if id(p) not in skip_pads]
         own = self.class_clr(netclass)
-        pad_c = [(p, MM(r + max(own, self.class_clr(p.GetNetClassName())) + 0.005)) for p in pads]
-        trk_c = [(t, MM(r + max(own, self.class_clr(t.GetNetClassName())) + 0.005)) for t in trks]
+        pad_c = [(p, MM(r + max(own, self.class_clr(self.class_of(p))) + 0.005)) for p in pads]
+        trk_c = [(t, MM(r + max(own, self.class_clr(self.class_of(t))) + 0.005)) for t in trks]
         ko_p = []
         for z in kos:
             o = pn.SHAPE_POLY_SET(z.Outline()); o.Inflate(MM(r), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02)); ko_p.append(o)
@@ -360,10 +368,10 @@ def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads
                 if not blocked[row + i] and hit(V(x0 + i * grid, y)):
                     blocked[row + i] = 1
     for p in pads:
-        cl = r + max(own, ctx.class_clr(p.GetNetClassName())) + 0.01
+        cl = r + max(own, ctx.class_clr(ctx.class_of(p))) + 0.01
         mark(p.GetBoundingBox(), cl, lambda q, p=p, c=MM(cl): p.HitTest(q, c))
     for t in trks:
-        cl = r + max(own, ctx.class_clr(t.GetNetClassName())) + 0.01
+        cl = r + max(own, ctx.class_clr(ctx.class_of(t))) + 0.01
         mark(t.GetBoundingBox(), cl, lambda q, t=t, c=MM(cl): t.HitTest(q, c))
     for z in kos:
         o = pn.SHAPE_POLY_SET(z.Outline()); o.Inflate(MM(r + 0.01), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02))
@@ -371,7 +379,7 @@ def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads
     for z in (extra_obstacles or []):
         o = pn.SHAPE_POLY_SET(z); o.Inflate(MM(r + 0.01), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02))
         mark(o.BBox(), 0.0, lambda q, o=o: o.Contains(q))
-    need =ctx.edge_clr + r + 0.01
+    need = ctx.edge_clr + r + 0.01
     for j in range(ny):
         y = y0 + j * grid
         for i in range(nx):

@@ -1,4 +1,4 @@
-﻿import _paths  # noqa: F401
+import _paths  # noqa: F401
 import sys
 import tempfile
 import unittest
@@ -48,11 +48,25 @@ class PowerTests(unittest.TestCase):
         board, _ = testing.boost_fixture(self.tmp)
         ctx = rc_common.Ctx(str(board))
         c = _fx.cons(nets=[_fx.NetRule("VIN", 1.0, 0.4, None, False, _fx.SRC)])
-        log = power.route_power(ctx, c, skip_nets=set())
+        import netroute
+        legs, real = [], netroute.route_leg
+
+        def counting(*a, **k):
+            r = real(*a, **k)
+            legs.append(r[0])
+            return r
+        netroute.route_leg = counting
+        try:
+            log = power.route_power(ctx, c, skip_nets=set())
+        finally:
+            netroute.route_leg = real
         self.assertEqual(log.failed, [])
         trk = _fx.tracks_of(ctx, "VIN")
         self.assertTrue(all(t.GetLayer() == pcbnew.F_Cu for t in trk))
         self.assertTrue(_connected(ctx, "VIN"))
+        n_pads = len([p for p in ctx.pads if p.GetNetname() == "VIN"])
+        self.assertEqual(n_pads, 6)
+        self.assertEqual(legs, [True] * (n_pads - 1))            # a spanning tree: exactly n - 1 legs, none retried
 
     def test_skip_and_pour_nets_are_not_routed(self):
         board, _ = testing.boost_fixture(self.tmp)
@@ -104,15 +118,20 @@ class SensitiveTests(unittest.TestCase):
         # a bit of switch-node copper that the straight SIG_A route would pass 4.6 mm from
         testing.add_track(self.board, "SW", [(31.8, 42.2), (32.2, 42.2)], 0.5)
 
+    def load(self):
+        ctx = rc_common.Ctx(str(self.board))
+        _fx.compact_loop(ctx)
+        return ctx
+
     def constraints(self, apart=True):
         blocks = [_fx.boost_block(), Block("B2", "mcu", "U2", ["U2", "R5"], None, _fx.SRC)]
         ka = [KeepApart("net:SW", "U2", 5.0, _fx.SRC)] if apart else []
         return _fx.cons(blocks=blocks, loops=[_fx.boost_loop()], keep_apart=ka)
 
     def test_sensitive_route_keeps_away_from_sw(self):
-        ctx = rc_common.Ctx(str(self.board))
+        ctx = self.load()
         c = self.constraints()
-        self.assertEqual(critical.route_loops(ctx, c).failed, [])
+        self.assertEqual([n for n, _ in critical.route_loops(ctx, c).failed if n != "U1_loop"], [])   # legs routed
         log = signals.route_sensitive(ctx, c)
         self.assertIn("SIG_A", log.routed)
         self.assertGreaterEqual(_fx.min_dist_tracks(ctx, "SIG_A", "SW"), 5.0 - 0.05)
@@ -120,9 +139,13 @@ class SensitiveTests(unittest.TestCase):
         self.assertTrue(all(t.IsLocked() and abs(pcbnew.ToMM(t.GetWidth()) - 0.2) < 1e-6 for t in sig))
         # power nets of the mcu block (class Power) are not signals
         self.assertTrue(all(n not in log.routed for n in ("GND", "VOUT")))
+        skipped = dict(log.skipped)                       # dropped candidates are reported, not silent
+        self.assertIn("ground", skipped["GND"])
+        self.assertIn("net class Power", skipped["VOUT"])
+        self.assertIn("single pad", skipped["SIG_B"])
 
     def test_keep_apart_is_what_moves_the_route(self):
-        ctx = rc_common.Ctx(str(self.board))
+        ctx = self.load()
         c = self.constraints(apart=False)
         critical.route_loops(ctx, c)
         log = signals.route_sensitive(ctx, c)
@@ -130,19 +153,90 @@ class SensitiveTests(unittest.TestCase):
         self.assertLess(_fx.min_dist_tracks(ctx, "SIG_A", "SW"), 5.0 - 0.05)
 
     def test_feedback_net_is_routed(self):
-        ctx = rc_common.Ctx(str(self.board))
+        ctx = self.load()
         c = self.constraints()
         critical.route_loops(ctx, c)
         log = signals.route_sensitive(ctx, c)
-        self.assertTrue("FB" in log.routed or "FB" in [n for n, _ in log.failed])
+        self.assertIn("FB", log.routed)
+        self.assertNotIn("FB", [n for n, _ in log.failed])
+        self.assertTrue(_connected(ctx, "FB"))
+        fb = _fx.tracks_of(ctx, "FB")
+        self.assertTrue(fb)
+        self.assertTrue(all(abs(pcbnew.ToMM(t.GetWidth()) - 0.2) < 1e-6 for t in fb))     # Default class width
+
+    def test_feedback_net_in_custom_class_uses_its_class_width(self):
+        import json
+        pro = self.board.with_suffix(".kicad_pro")
+        d = json.loads(pro.read_text(encoding="utf-8"))
+        sig = dict(d["net_settings"]["classes"][0], name="Sig", track_width=0.3, priority=1)
+        d["net_settings"]["classes"].append(sig)
+        d["net_settings"]["netclass_patterns"].append({"netclass": "Sig", "pattern": "FB"})
+        pro.write_text(json.dumps(d), encoding="utf-8")
+        ctx = self.load()
+        c = self.constraints()
+        critical.route_loops(ctx, c)
+        log = signals.route_sensitive(ctx, c)
+        self.assertIn("FB", log.routed)
+        self.assertTrue(_connected(ctx, "FB"))
+        self.assertTrue(all(abs(pcbnew.ToMM(t.GetWidth()) - 0.3) < 1e-6 for t in _fx.tracks_of(ctx, "FB")))
+
+    def test_own_pad_inside_keep_apart_is_named_in_failure(self):
+        ctx = self.load()
+        c = self.constraints()
+        c.keep_apart = [KeepApart("net:SW", "U2", 30.0, _fx.SRC)]      # SW copper is within 30 mm of the SIG_A pads
+        critical.route_loops(ctx, c)
+        log = signals.route_sensitive(ctx, c)
+        why = dict(log.failed)["SIG_A"]
+        self.assertIn("keep-apart net:SW ~ U2", why)
 
     def test_mcu_net_far_from_switching_block_is_left_alone(self):
-        ctx = rc_common.Ctx(str(self.board))
+        ctx = self.load()
         c = self.constraints()
         c.blocks[0].members = ["U1"]            # switching block shrinks to U1 at (22,25); U2 nets are > 10 mm away
         log = signals.route_sensitive(ctx, c)
         self.assertNotIn("SIG_A", log.routed)
         self.assertEqual(_fx.tracks_of(ctx, "SIG_A"), [])
+
+
+class ClearanceTests(unittest.TestCase):
+    """Foreign copper is kept apart by max(own class clearance, foreign class clearance); under -I only the
+    .kicad_pro knows the classes, so the resolver set by netroute must be used."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        b = testing.make_board(Path(t.name), size=(50.0, 50.0),
+                               netclasses={"Power": {"track_width": 0.5, "clearance": 0.6, "nets": ["VP"]}})
+        testing.add_fp(b, "R1", "Resistor_SMD", "R_0603_1608Metric", (10.0, 25), rot=180, nets={1: "A", 2: "N1"})
+        testing.add_fp(b, "R2", "Resistor_SMD", "R_0603_1608Metric", (40.0, 25), nets={1: "A", 2: "N2"})
+        testing.add_track(b, "VP", [(20, 25.7), (30, 25.7)], 0.5)       # 0.35 mm (edge to edge) from a straight A track at y = 25
+        self.board = b
+
+    def gap_to_vp(self, pts, w):
+        from rc_common import seg_point_dist
+        best = 1e9
+        for a, c in zip(pts, pts[1:]):
+            n = max(1, int(((c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2) ** 0.5 / 0.05))
+            for k in range(n + 1):
+                p = (a[0] + (c[0] - a[0]) * k / n, a[1] + (c[1] - a[1]) * k / n)
+                best = min(best, seg_point_dist((20, 25.7), (30, 25.7), p) - 0.25 - w / 2)
+        return best
+
+    def test_default_net_keeps_power_class_clearance(self):
+        import netroute
+        ctx = rc_common.Ctx(str(self.board))
+        pts = rc_common.grid_route(ctx, "A", "Default", pcbnew.F_Cu, (10.775, 25), (39.225, 25), 0.2, span=30.0)
+        self.assertLess(self.gap_to_vp(pts, 0.2), 0.6)                  # without the resolver: Default 0.2 is used
+
+        ctx = rc_common.Ctx(str(self.board))
+        pa, pb = [p for p in ctx.pads if p.GetNetname() == "A"]
+        ok, why = netroute.route_leg(ctx, "A", pa, pb, [pcbnew.F_Cu], 0.2)
+        self.assertTrue(ok, why)
+        trk = _fx.tracks_of(ctx, "A")
+        segs = [((pcbnew.ToMM(t.GetStart().x), pcbnew.ToMM(t.GetStart().y)),
+                 (pcbnew.ToMM(t.GetEnd().x), pcbnew.ToMM(t.GetEnd().y))) for t in trk]
+        gap = min(self.gap_to_vp(list(s), 0.2) for s in segs)
+        self.assertGreaterEqual(gap, 0.6 - 0.01)                        # max(0.2 own, 0.6 Power) wins
 
 
 if __name__ == "__main__":
