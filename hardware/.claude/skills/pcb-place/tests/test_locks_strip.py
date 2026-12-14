@@ -47,10 +47,14 @@ class LocksStripTest(unittest.TestCase):
     def test_apply_locks_sets_locks_and_keeps_project(self):
         pro = self.board_path.with_suffix(".kicad_pro")
         pro_before = pro.read_bytes()
+        board_before = self.board_path.read_bytes()
         self.assertEqual(locks.locked_refs(self.b), ["J1"])
         locks.apply_locks(self.board_path, ["U2", "J1"])
         self.assertEqual(locks.locked_refs(pn.LoadBoard(str(self.board_path))), ["J1", "U2"])
         self.assertEqual(pro.read_bytes(), pro_before)
+        backups = list((self.proj / "layout" / "backups").glob("proj.kicad_pcb.*.bak"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), board_before)       # the pre-lock board
 
     def test_apply_locks_unknown_ref(self):
         before = self.board_path.read_bytes()
@@ -81,3 +85,5 @@ class LocksStripTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+

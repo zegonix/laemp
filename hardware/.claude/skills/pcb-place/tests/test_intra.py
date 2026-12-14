@@ -85,21 +85,25 @@ class IntraTest(unittest.TestCase):
         b = pn.LoadBoard(str(self.path))
         obstacle = pn.SHAPE_POLY_SET()
         ol = pn.SHAPE_LINE_CHAIN()
-        for x, y in ((20, 20), (24, 20), (24, 24), (20, 24)):
+        for x, y in ((24, 29), (27, 29), (27, 32), (24, 32)):
             ol.Append(testing._vec(x, y))
         ol.SetClosed(True)
         obstacle.AddOutline(ol)
         orect = geom.outline_rects(obstacle)[0]
+        free = intra.place_block(b, u1_block(), [u1_loop()], NEAR, (30.0, 30.0, 0.0), [])
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        self.assertTrue(any(geom.overlaps(geom.local_model(fps[r], rot)[0].moved(x, y), orect)
+                            for r, (x, y, rot) in free.items() if r != "U1"))     # without the obstacle the block uses that area
         poses = intra.place_block(b, u1_block(), [u1_loop()], NEAR, (30.0, 30.0, 0.0), [obstacle])
         self.assertEqual(poses["U1"], (30.0, 30.0, 0.0))
-        fps = {f.GetReference(): f for f in b.GetFootprints()}
         for ref, (x, y, rot) in poses.items():
-            r = geom.local_model(fps[ref], rot)[0].moved(x, y)
-            self.assertFalse(geom.overlaps(r, orect), ref)
+            if ref != "U1":
+                r = geom.local_model(fps[ref], rot)[0].moved(x, y)
+                self.assertFalse(geom.overlaps(r, orect), ref)
 
     def test_keep_near_unmet_names_part(self):
         impossible = [KeepNear("C3", "U1", "5", 0.1, SRC)]
-        with self.assertRaisesRegex(intra.PlacementError, "keep-near unmet: C3"):
+        with self.assertRaisesRegex(intra.PlacementError, "keep-near unmet: C3 in block U1"):
             intra.place_block(self.b, u1_block(), [u1_loop()], impossible, None, [])
 
     def test_no_room_names_part(self):
@@ -110,8 +114,46 @@ class IntraTest(unittest.TestCase):
         ol.SetClosed(True)
         wall.AddOutline(ol)
         # anchor placed inside the obstacle is allowed (caller's pose); everything else has no room
-        with self.assertRaisesRegex(intra.PlacementError, "no room for"):
+        with self.assertRaisesRegex(intra.PlacementError, "no room for .* in block U1"):
             intra.place_block(self.b, u1_block(), [u1_loop()], NEAR, (0.0, 0.0, 0.0), [wall])
+
+    def lock(self, refs):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path, _ = testing.boost_fixture(d.name)
+        import locks
+        locks.apply_locks(path, refs)
+        return pn.LoadBoard(str(path))
+
+    def test_locked_member_keeps_board_pose(self):
+        b = self.lock(["C1"])
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        pos = fps["C1"].GetPosition()
+        want = (pn.ToMM(pos.x), pn.ToMM(pos.y), fps["C1"].GetOrientationDegrees())
+        poses = intra.place_block(b, u1_block(), [u1_loop()], NEAR, (30.0, 30.0, 0.0), [])
+        self.assertEqual(poses["C1"], want)
+        c1 = geom.local_model(fps["C1"], want[2])[0].moved(want[0], want[1])
+        for ref, (x, y, rot) in poses.items():
+            if ref != "C1":
+                self.assertFalse(geom.overlaps(geom.local_model(fps[ref], rot)[0].moved(x, y), c1), ref)
+
+    def test_locked_member_needs_anchor_pose(self):
+        b = self.lock(["C1"])
+        with self.assertRaisesRegex(ValueError, "C1"):
+            intra.place_block(b, u1_block(), [u1_loop()], NEAR, None, [])
+
+    def test_keep_near_target_outside_block(self):
+        near = [KeepNear("C3", "J1", "1", 3.0, SRC)]
+        blk = u1_block()
+        b = self.lock([])                                   # J1 is already locked in the fixture
+        poses = intra.place_block(b, blk, [u1_loop()], near, (6.0, 30.0, 0.0), [])
+        self.assertIn("C3", poses)
+        unlocked = pn.LoadBoard(str(self.path))
+        for f in unlocked.GetFootprints():
+            if f.GetReference() == "U2":
+                f.SetLocked(False)
+        with self.assertRaisesRegex(intra.PlacementError, "keep-near target U2 for C3 is not in block U1 and not locked"):
+            intra.place_block(unlocked, blk, [u1_loop()], [KeepNear("C3", "U2", "8", 3.0, SRC)], None, [])
 
     def test_block_outline(self):
         b = pn.LoadBoard(str(self.path))
@@ -125,3 +167,6 @@ class IntraTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+

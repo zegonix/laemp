@@ -1,4 +1,4 @@
-"""Safe project writes: never write while KiCad has the project open, only on an unchanged board hash."""
+﻿"""Safe project writes: never write while KiCad has the project open, only on an unchanged board hash."""
 import hashlib
 import os
 import shutil
@@ -46,6 +46,22 @@ def scratch_copy(board, work):
     return dest / board.name
 
 
+def make_backup(path, backup_dir):
+    """Copy `path` into backup_dir under a unique, never-overwritten name; returns the backup path."""
+    path = Path(path)
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    n = 0
+    while True:   # unique name, never overwrite an existing backup
+        backup = backup_dir / ("%s.%s-%06d.bak" % (path.name, stamp, n))
+        if not backup.exists():
+            break
+        n += 1
+    shutil.copy2(path, backup)
+    return backup
+
+
 def apply_candidate(candidate, project_board, expected_hash, backup_dir):
     """Replace the project board with `candidate`. Returns the backup path. Only the board file is written."""
     project_board = Path(project_board)
@@ -53,16 +69,7 @@ def apply_candidate(candidate, project_board, expected_hash, backup_dir):
     actual = file_hash(project_board)
     if actual != expected_hash:
         raise HashMismatch("board changed since it was read (expected %s, found %s)" % (expected_hash[:12], actual[:12]))
-    backup_dir = Path(backup_dir)
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    n = 0
-    while True:   # unique name, never overwrite an existing backup
-        backup = backup_dir / ("%s.%s-%06d.bak" % (project_board.name, stamp, n))
-        if not backup.exists():
-            break
-        n += 1
-    shutil.copy2(project_board, backup)
+    backup = make_backup(project_board, backup_dir)
     tmp = project_board.with_name(project_board.name + ".tmp-apply")
     try:
         shutil.copy2(candidate, tmp)

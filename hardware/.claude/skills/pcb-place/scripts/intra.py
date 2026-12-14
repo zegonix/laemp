@@ -1,7 +1,9 @@
-"""In-block placement: anchor first, then switching-loop parts, keep-near parts, the remaining members.
+﻿"""In-block placement: anchor first, then switching-loop parts, keep-near parts, the remaining members.
 Deterministic: candidates are scanned in a fixed order and only a strictly lower cost replaces the best."""
 import math
 import sys
+
+import pcbnew as pn
 
 sys.dont_write_bytecode = True
 
@@ -39,6 +41,7 @@ class _Placer:
             raise ValueError("block %s names part(s) not on the board: %s" % (block.id, ", ".join(missing)))
         self.models = {}
         self.poses = {}
+        self.external = set()           # locked parts outside the block that keep-near rules point at
         self.pads = []                  # (ref, number, net, x, y) of placed parts
         self.rects = []                 # courtyard rectangles of placed parts and obstacles
         for o in obstacles:
@@ -56,6 +59,16 @@ class _Placer:
     def commit(self, ref, x, y, rot):
         rect, pads = self.model(ref, rot)
         self.poses[ref] = (x, y, rot)
+        self.rects.append(rect.moved(x, y))
+        self.pads.extend((ref, num, net, px + x, py + y) for num, net, px, py in pads)
+
+    def add_external(self, ref):
+        """Seed a locked footprint outside the block at its real pose (target of a keep-near rule)."""
+        fp = self.fps[ref]
+        pos = fp.GetPosition()
+        x, y = pn.ToMM(pos.x), pn.ToMM(pos.y)
+        rect, pads = self.model(ref, fp.GetOrientationDegrees())
+        self.external.add(ref)
         self.rects.append(rect.moved(x, y))
         self.pads.extend((ref, num, net, px + x, py + y) for num, net, px, py in pads)
 
@@ -120,6 +133,25 @@ def place_block(board, block, loops, near, anchor_pose, obstacles):
     p.commit(block.anchor, *(anchor_pose if anchor_pose is not None else (0.0, 0.0, 0.0)))
     members = set(p.members)
 
+    # locked members never move: seed them at their real board pose
+    for ref in p.members[1:]:
+        fp = p.fps[ref]
+        if fp.IsLocked():
+            if anchor_pose is None:
+                raise ValueError("block %s has locked member %s: block-local placement cannot keep it in place; "
+                                 "pass anchor_pose" % (block.id, ref))
+            pos = fp.GetPosition()
+            p.commit(ref, pn.ToMM(pos.x), pn.ToMM(pos.y), fp.GetOrientationDegrees())
+
+    # keep-near targets outside the block must be locked footprints (real pose), else fail up front
+    for k in near:
+        if k.ref in members and k.to_ref not in members and k.to_ref not in p.external:
+            tf = p.fps.get(k.to_ref)
+            if tf is None or not tf.IsLocked():
+                raise PlacementError("keep-near target %s for %s is not in block %s and not locked"
+                                     % (k.to_ref, k.ref, block.id), block.id, [k.ref])
+            p.add_external(k.to_ref)
+
     # 2. loop parts, in loop order
     for loop in loops:
         for idx, (ref, _num) in enumerate(loop.pads):
@@ -153,7 +185,7 @@ def place_block(board, block, loops, near, anchor_pose, obstacles):
             by_ref.setdefault(k.ref, []).append(k)
     pending = [r for r in p.members if r in by_ref and r not in p.poses]
     while pending:
-        ready = [r for r in pending if all(k.to_ref in p.poses for k in by_ref[r])]
+        ready = [r for r in pending if all(k.to_ref in p.poses or k.to_ref in p.external for k in by_ref[r])]
         if not ready:
             break
         ref = ready[0]
@@ -192,7 +224,7 @@ def place_block(board, block, loops, near, anchor_pose, obstacles):
                 unmet.append(ref)
                 break
     if unmet:
-        raise PlacementError("keep-near unmet: " + ", ".join(unmet), block.id, unmet)
+        raise PlacementError("keep-near unmet: %s in block %s" % (", ".join(unmet), block.id), block.id, unmet)
     return dict(p.poses)
 
 
@@ -206,3 +238,4 @@ def block_outline(board, poses):
     if out is None:
         raise ValueError("no parts to outline")
     return out.grown(MARGIN_MM)
+

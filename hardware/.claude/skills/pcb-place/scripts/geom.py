@@ -1,10 +1,11 @@
-"""Courtyard geometry for placement: footprint courtyards, axis-aligned rectangles, per-rotation local models."""
+﻿"""Courtyard geometry for placement: footprint courtyards, axis-aligned rectangles, per-rotation local models."""
 import sys
-from dataclasses import dataclass
-
-import pcbnew as pn
 
 sys.dont_write_bytecode = True
+
+from dataclasses import dataclass  # noqa: E402
+
+import pcbnew as pn  # noqa: E402
 
 PAD_FALLBACK_MM = 0.25
 
@@ -78,6 +79,10 @@ def courtyard(fp):
 def courtyard_rect(fp):
     """Bounding rectangle (mm, board coordinates) of the footprint's courtyard."""
     rects = outline_rects(courtyard(fp))
+    if not rects:               # no courtyard and no pads: a zero-size rectangle at the footprint origin
+        pos = fp.GetPosition()
+        x, y = pn.ToMM(pos.x), pn.ToMM(pos.y)
+        return Rect(x, y, x, y)
     r = rects[0]
     for o in rects[1:]:
         r = r.union(o)
@@ -93,3 +98,4 @@ def local_model(fp, rot):
     pads = [(p.GetNumber(), p.GetNetname(), pn.ToMM(p.GetPosition().x), pn.ToMM(p.GetPosition().y))
             for p in c.Pads()]
     return courtyard_rect(c), pads
+

@@ -1,14 +1,15 @@
-"""Which footprints are locked, which should be, and writing locks to a board file."""
+﻿"""Which footprints are locked, which should be, and writing locks to a board file."""
 import re
 import sys
-from pathlib import Path
-
-import pcbnew as pn
-
-import geom
-from pcbkit import safewrite
 
 sys.dont_write_bytecode = True
+
+from pathlib import Path  # noqa: E402
+
+import pcbnew as pn  # noqa: E402
+
+import geom  # noqa: E402
+from pcbkit import safewrite  # noqa: E402
 
 LOCK_PREFIXES = ("J", "H", "FID", "TP", "MH")
 _PREFIX = re.compile(r"^[A-Za-z]+")
@@ -46,20 +47,25 @@ def propose_locks(board, c):
     return sorted(out)
 
 
-def apply_locks(board_path, refs):
+def apply_locks(board_path, refs, backup_dir=None):
     """Lock `refs` in the board file. Refuses while KiCad has the project open; an unknown ref raises ValueError
-    before anything is written. The .kicad_pro is kept byte-identical (SaveBoard would rewrite it)."""
+    before anything is written. The board is copied to `backup_dir` (default <project>/layout/backups) first, and
+    the .kicad_pro is kept byte-identical (SaveBoard would rewrite it). Checking the board hash beforehand and
+    running DRC afterwards is the caller's job (safewrite.apply_candidate / the apply step)."""
     board_path = Path(board_path)
     safewrite.assert_not_open(board_path.parent)
     pro = board_path.with_suffix(".kicad_pro")
-    keep = pro.read_bytes() if pro.exists() else None
     board = pn.LoadBoard(str(board_path))
     by_ref = {f.GetReference(): f for f in board.GetFootprints()}
     missing = [r for r in refs if r not in by_ref]
     if missing:
         raise ValueError("cannot lock unknown part(s): %s" % ", ".join(missing))
+    keep = pro.read_bytes() if pro.exists() else None
+    safewrite.make_backup(board_path, backup_dir or board_path.parent / "layout" / "backups")
     for r in refs:
         by_ref[r].SetLocked(True)
-    pn.SaveBoard(str(board_path), board)
-    if keep is not None:
-        pro.write_bytes(keep)
+    try:
+        pn.SaveBoard(str(board_path), board)
+    finally:
+        if keep is not None:
+            pro.write_bytes(keep)
