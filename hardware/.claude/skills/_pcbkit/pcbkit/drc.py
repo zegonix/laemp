@@ -26,17 +26,23 @@ class Waiver:
     note: str
 
 
-def run_drc(board, out_json, parity=True, refill=False):
+def run_drc(board, out_json, parity=True, refill=False, timeout=600):
     cmd = [str(config.kicad_cli()), "pcb", "drc"]
     if parity:
         cmd.append("--schematic-parity")
     if refill:
         cmd += ["--refill-zones", "--save-board"]
     cmd += ["--format", "json", "--severity-all", "-o", str(out_json), str(board)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    if not Path(out_json).is_file():
+    out_json = Path(out_json)
+    out_json.unlink(missing_ok=True)   # never judge a board by a stale report
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        out_json.unlink(missing_ok=True)
+        raise RuntimeError("kicad-cli DRC timed out after %s s" % timeout)
+    if not out_json.is_file():
         msg = "\n".join(l for l in (proc.stdout + proc.stderr).splitlines() if not NOISE.search(l))
-        raise RuntimeError("kicad-cli DRC failed (exit %s): %s" % (proc.returncode, msg))
+        raise RuntimeError("kicad-cli DRC failed (exit %s), no report written: %s" % (proc.returncode, msg))
     with open(out_json, encoding="utf-8") as f:
         return json.load(f)
 

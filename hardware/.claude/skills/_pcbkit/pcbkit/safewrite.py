@@ -1,5 +1,6 @@
 """Safe project writes: never write while KiCad has the project open, only on an unchanged board hash."""
 import hashlib
+import os
 import shutil
 import sys
 import time
@@ -54,7 +55,19 @@ def apply_candidate(candidate, project_board, expected_hash, backup_dir):
         raise HashMismatch("board changed since it was read (expected %s, found %s)" % (expected_hash[:12], actual[:12]))
     backup_dir = Path(backup_dir)
     backup_dir.mkdir(parents=True, exist_ok=True)
-    backup = backup_dir / ("%s.%s.bak" % (project_board.name, time.strftime("%Y%m%d-%H%M%S")))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    n = 0
+    while True:   # unique name, never overwrite an existing backup
+        backup = backup_dir / ("%s.%s-%06d.bak" % (project_board.name, stamp, n))
+        if not backup.exists():
+            break
+        n += 1
     shutil.copy2(project_board, backup)
-    shutil.copy2(candidate, project_board)
+    tmp = project_board.with_name(project_board.name + ".tmp-apply")
+    try:
+        shutil.copy2(candidate, tmp)
+        os.replace(tmp, project_board)   # atomic: board is either old or complete new
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     return backup

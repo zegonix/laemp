@@ -35,6 +35,14 @@ class AbsoluteGateTests(unittest.TestCase):
 
 
 class RunDrcTests(unittest.TestCase):
+    def test_failed_run_does_not_return_stale_report(self):
+        tmp = Path(tempfile.mkdtemp())
+        out = tmp / "drc.json"
+        out.write_text('{"violations": [], "unconnected_items": [], "schematic_parity": []}')
+        with self.assertRaises(RuntimeError):
+            drc.run_drc(tmp / "missing.kicad_pcb", out, parity=False)
+        self.assertFalse(out.exists())
+
     def test_run_drc_on_fixture_returns_report_keys(self):
         tmp = Path(tempfile.mkdtemp())
         board = testing.make_board(tmp)

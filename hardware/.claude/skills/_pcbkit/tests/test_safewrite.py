@@ -52,6 +52,16 @@ class SafeWriteTests(unittest.TestCase):
         self.assertEqual(safewrite.file_hash(self.board), safewrite.file_hash(self.cand))
         self.assertEqual(safewrite.file_hash(self.pro), pro_before)
 
+    def test_two_applies_keep_distinct_backups(self):
+        bk1 = safewrite.apply_candidate(self.cand, self.board, safewrite.file_hash(self.board), self.tmp / "bk")
+        self.cand.write_text("board v3")
+        bk2 = safewrite.apply_candidate(self.cand, self.board, safewrite.file_hash(self.board), self.tmp / "bk")
+        self.assertNotEqual(bk1, bk2)
+        self.assertEqual(bk1.read_text(), "board v1")
+        self.assertEqual(bk2.read_text(), "board v2")
+        self.assertEqual(self.board.read_text(), "board v3")
+        self.assertEqual([p.name for p in self.proj.glob("*.tmp-apply")], [])
+
     def test_scratch_copy_copies_project_files(self):
         b = safewrite.scratch_copy(self.board, self.tmp / "work")
         self.assertEqual(b, self.tmp / "work" / "proj" / "laemp.kicad_pcb")
