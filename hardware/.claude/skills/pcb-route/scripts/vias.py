@@ -1,5 +1,6 @@
 """Thermal vias under heat pads and GND stitching vias. Problems that do not stop the run (a HeatCopper naming a part or
-pad the board lacks) are appended to the module-level list `notes`, cleared at the start of add_thermal_vias."""
+pad the board lacks) are appended to the module-level list `notes`, cleared at the start of add_thermal_vias; the reasons
+add_stitching places nothing go to `stitch_notes`, cleared at the start of add_stitching."""
 import math
 import sys
 
@@ -10,6 +11,7 @@ import pours  # noqa: E402
 from rc_common import MM, U, V  # noqa: E402
 
 notes = []
+stitch_notes = []
 
 THERMAL_MAX_PITCH_MM = 1.2        # a thermal grid is not spread wider than this
 DEFAULT_VIA = (0.6, 0.3)          # pad, drill
@@ -110,18 +112,23 @@ def _net_fill_per_layer(board, net, cu, shrink_mm):
 def add_stitching(board, net="GND", pitch_mm=4.0):
     """GND (or `net`) vias on a pitch_mm grid wherever a fill of the net exists on every copper layer at that point,
     no foreign copper or hole is within the net class clearance, and no keepout forbids vias. Returns the count."""
+    del stitch_notes[:]
     item = board.FindNet(net)
     if item is None:
+        stitch_notes.append("net %s not on this board: no stitching vias" % net)
         return 0
     rules = pours.Rules(board)
     dia, drill = rules.via(net)
     r, clr = dia / 2.0, rules.clearance(net)
     cu = list(board.GetEnabledLayers().CuStack())
     fills = _net_fill_per_layer(board, net, cu, r)
-    if any(f.OutlineCount() == 0 for f in fills.values()):
+    missing = [board.GetLayerName(l) for l in cu if fills[l].OutlineCount() == 0]
+    if missing:
+        stitch_notes.append("no filled %s zone on %s: no stitching vias" % (net, ", ".join(missing)))
         return 0
     area = pours.board_area(board, rules.edge_mm + r)
     if area.OutlineCount() == 0:
+        stitch_notes.append("the board has no closed Edge.Cuts outline: no stitching vias")
         return 0
     kos = []
     for z in board.Zones():
@@ -129,7 +136,7 @@ def add_stitching(board, net="GND", pitch_mm=4.0):
             o = pn.SHAPE_POLY_SET(z.Outline())
             o.Inflate(MM(r + clr), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02))
             kos.append(o)
-    foreign_pads = [p for f in board.GetFootprints() for p in f.Pads() if p.GetNetname() != net]
+    all_pads = [p for f in board.GetFootprints() for p in f.Pads()]      # own-net pads too: no reliance on thermal gaps
     tracks = list(board.Tracks())
     same_vias = [t for t in tracks if t.GetClass() == "PCB_VIA" and t.GetNetname() == net]
     foreign_trk = [t for t in tracks if t.GetNetname() != net]
@@ -144,7 +151,7 @@ def add_stitching(board, net="GND", pitch_mm=4.0):
             ok = area.Contains(q) and all(f.Contains(q) for f in fills.values()) and not any(o.Contains(q) for o in kos)
             if ok:
                 reach = MM(r + clr)
-                ok = not any(p.HitTest(q, reach) for p in foreign_pads) and not any(t.HitTest(q, reach) for t in foreign_trk)
+                ok = not any(p.HitTest(q, reach) for p in all_pads) and not any(t.HitTest(q, reach) for t in foreign_trk)
             if ok:
                 ok = all(math.hypot(U(v.GetPosition().x) - x, U(v.GetPosition().y) - y)
                          >= dia + STITCH_MIN_SPACING_MM for v in same_vias)

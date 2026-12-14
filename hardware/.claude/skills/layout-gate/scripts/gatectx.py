@@ -1,4 +1,4 @@
-﻿"""Gate context: one loaded board plus lookups shared by all checks."""
+"""Gate context: one loaded board plus lookups shared by all checks."""
 import fnmatch
 import json
 import sys
@@ -24,6 +24,21 @@ class GateCtx:
         self._audit = None
         self._chains = None
         self._ncmap = None
+
+    @classmethod
+    def from_board(cls, board, board_path, rc=None, neck=1.2):
+        """A context over an already loaded board (no second load). `rc` is the rc_common.Ctx the board came from, if
+        any; without it the lookups that read rc (refs, pad, pads_of_net, tracks_of_net, class_width, audit, chains)
+        are unavailable, while netclass_of (reads the .kicad_pro next to board_path) and layer_id work."""
+        g = cls.__new__(cls)
+        g.path = Path(board_path)
+        g.neck = neck
+        g.rc = rc
+        g.board = board
+        g._audit = None
+        g._chains = None
+        g._ncmap = None
+        return g
 
     # ---- lookups -----------------------------------------------------------------------------
     def refs(self):

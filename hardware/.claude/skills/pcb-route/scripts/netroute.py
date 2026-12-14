@@ -16,10 +16,7 @@ def view(ctx):
     """A gatectx.GateCtx bound to the already loaded rc_common.Ctx (no second load), cached on the ctx."""
     g = getattr(ctx, "_gate_view", None)
     if g is None:
-        from pathlib import Path
-        g = gatectx.GateCtx.__new__(gatectx.GateCtx)
-        g.path, g.neck, g.rc, g.board = Path(ctx.path), 1.2, ctx, ctx.b
-        g._audit = g._chains = g._ncmap = None
+        g = gatectx.GateCtx.from_board(ctx.b, ctx.path, rc=ctx)
         ctx._gate_view = g
         ctx.netclass_of = g.netclass_of      # clearance of foreign copper needs real classes (LoadBoard -I has none)
     return g

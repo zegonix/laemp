@@ -1,13 +1,12 @@
-﻿"""Agent-made copper pours.
+"""Agent-made copper pours.
 
-make_pours(board, c) creates one zone per (PourRule, layer) named "pcb-route:<net>:<layer>" (re-running replaces the
-zones of that name), fills them and widens a rule's corridors up to MAX_WIDEN times when the gate's neck check fails.
+make_pours(board, c) creates one zone per (PourRule, layer) named "pcb-route:<net>:<layer>" ("...:plane" appended for a
+whole-board rule; re-running replaces zones with these names), fills them and widens a rule's corridors up to MAX_WIDEN times when the gate's neck check fails.
 Problems that do not stop the run (a rule layer the board lacks, a net the board lacks, an empty outline, a neck that
 stays too narrow) are appended to the module-level list `notes`, which is cleared at the start of every make_pours
 call; callers (the orchestrator) report it. No layer name is hard-coded: layers come from the rules and the board.
 """
 import sys
-from pathlib import Path
 
 sys.dont_write_bytecode = True
 
@@ -25,8 +24,12 @@ FALLBACK_EDGE_MM = 0.5
 NAME_PREFIX = "pcb-route"
 
 
-def zone_name(net, layer_name):
-    return "%s:%s:%s" % (NAME_PREFIX, net, layer_name)
+widenings = {}                # zone name -> corridor widenings the last make_pours needed (0 = first fill passed)
+
+
+def zone_name(net, layer_name, plane=False):
+    """Zone name; a whole-board rule (no feeds_blocks) gets ':plane' so it never shares a name with a block pour."""
+    return "%s:%s:%s%s" % (NAME_PREFIX, net, layer_name, ":plane" if plane else "")
 
 
 def _nm(mm):
@@ -39,9 +42,7 @@ class Rules:
         name = board.GetFileName() or "unsaved.kicad_pcb"
         self.classes, edge = rc_common.load_rules(name)
         self.edge_mm = edge if edge and edge > 0 else FALLBACK_EDGE_MM
-        g = gatectx.GateCtx.__new__(gatectx.GateCtx)
-        g.path, g.neck, g._audit, g._chains, g._ncmap = Path(name), 1.2, None, None, None
-        self._g = g
+        self._g = gatectx.GateCtx.from_board(board, name)
 
     def cls(self, net):
         return self.classes.get(self._g.netclass_of(net), self.classes["Default"])
@@ -133,15 +134,12 @@ def _fed_pads(board, c, rule):
 
 
 def _hull(board, c, rule, lid):
-    """Union of the fed blocks' member courtyards on this layer, inflated; outer layers take the parts on that side
-    (or with a pad on it), inner layers every member (their pads are reached by vias)."""
+    """Union of every fed member's courtyard (on the part's own side, whatever the pour layer: a pour under or over
+    the block is wanted too), inflated."""
     refs = _fed_refs(c, rule)
-    outer = lid in (pn.F_Cu, pn.B_Cu)
     hull = pn.SHAPE_POLY_SET()
     for fp in board.GetFootprints():
         if fp.GetReference() not in refs:
-            continue
-        if outer and fp.GetLayer() != lid and not any(p.IsOnLayer(lid) for p in fp.Pads()):
             continue
         cy = _courtyard(fp)
         cy.Inflate(_nm(HULL_MARGIN_MM), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, _nm(0.02))
@@ -187,7 +185,7 @@ def _new_zone(board, rule, lid, layer_name, poly, rules, priority):
     z.SetPadConnection(pn.ZONE_CONNECTION_THERMAL)
     z.SetMinThickness(_nm(rules.track_width(rule.net)))
     z.SetLocalClearance(_nm(rules.clearance(rule.net)))
-    z.SetZoneName(zone_name(rule.net, layer_name))
+    z.SetZoneName(zone_name(rule.net, layer_name, not rule.feeds_blocks))
     _set_outline(z, poly)
     board.Add(z)
     return z
@@ -204,7 +202,8 @@ def _set_outline(z, poly):
 
 
 def refill(board):
-    """Rebuild connectivity and fill every zone of the board."""
+    """Rebuild connectivity and fill every zone of the board. make_pours already fills what it makes; call this after
+    later copper changes (routing, vias) so the fills follow."""
     board.BuildConnectivity()
     pn.ZONE_FILLER(board).Fill(board.Zones())
 
@@ -225,6 +224,7 @@ def _neck_fails(board, c, rule, lid):
 def make_pours(board, c):
     """Create, fill and neck-check the pours of c.pours. Returns the zones made (see `notes` for skipped rules)."""
     del notes[:]
+    widenings.clear()
     if not c.pours:
         return []
     rules = Rules(board)
@@ -243,6 +243,10 @@ def make_pours(board, c):
             if lid not in cu:
                 notes.append("layer %s not on this board: pour rule for %s skipped there" % (name, rule.net))
                 continue
+            if rule.feeds_blocks and _hull(board, c, rule, lid).OutlineCount() == 0:
+                notes.append("pour %s on %s: no part of blocks %s is on the board" % (
+                    rule.net, name, ", ".join(rule.feeds_blocks)))
+                continue
             poly = build_outline(board, c, rule, lid, area)
             if poly.OutlineCount() == 0:
                 notes.append("pour %s on %s: nothing left after clipping to the board outline and keepouts" % (
@@ -259,6 +263,7 @@ def make_pours(board, c):
             widen += 1
             _set_outline(z, build_outline(board, c, rule, lid, area, float(widen)))
             refill(board)
+        widenings[z.GetZoneName()] = widen
         if _neck_fails(board, c, rule, lid):
             notes.append("%s pour on %s: neck narrower than %.2f mm between fed pads%s" % (
                 rule.net, name, rule.min_neck_mm, " after %d corridor widenings" % widen if widen else ""))

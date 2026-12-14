@@ -1,4 +1,4 @@
-﻿import _paths  # noqa: F401
+import _paths  # noqa: F401
 import sys
 import tempfile
 import unittest
@@ -12,7 +12,7 @@ import pours  # noqa: E402
 import vias  # noqa: E402
 from checks import pours as gate_pours  # noqa: E402
 from pcbkit import testing  # noqa: E402
-from pcbkit.constraints import HeatCopper, PourRule  # noqa: E402
+from pcbkit.constraints import Block, HeatCopper, PourRule  # noqa: E402
 
 QFN = ("Package_DFN_QFN", "QFN-16-1EP_3x3mm_P0.5mm_EP1.7x1.7mm")
 
@@ -60,8 +60,7 @@ class PourTests(unittest.TestCase):
         path = self.fixture("two", 2)
         b = pcbnew.LoadBoard(str(path))
         c = _fx.cons(blocks=[_fx.boost_block()], pours=[gnd_rule(["F.Cu"], ["B1"])])
-        zones = pours.make_pours(b, c)
-        pours.refill(b)
+        zones = pours.make_pours(b, c)                         # fills what it makes
         self.assertEqual([z.GetZoneName() for z in zones], ["pcb-route:GND:F.Cu"])
         self.assertEqual(pours.notes, [])
         save_keep_project(b, path)
@@ -80,7 +79,6 @@ class PourTests(unittest.TestCase):
         zones = pours.make_pours(b2, c2)
         self.assertEqual({b2.GetLayerName(z.GetLayer()) for z in zones}, {"F.Cu", "B.Cu"})
         self.assertEqual(sum(1 for n in pours.notes if "In1.Cu" in n or "In2.Cu" in n), 2)
-        self.assertTrue(all(b2.GetLayerName(z.GetLayer()) in {"F.Cu", "B.Cu"} for z in zones))
 
     def test_zone_properties(self):
         b = pcbnew.LoadBoard(str(self.fixture("props", 2)))
@@ -132,7 +130,6 @@ class PourTests(unittest.TestCase):
         b4 = pcbnew.LoadBoard(str(self.fixture("four", 4)))
         c4 = _fx.cons(pours=[gnd_rule(["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"])])
         pours.make_pours(b4, c4)
-        pours.refill(b4)
         ko = pcbnew.ZONE(b4)                                   # added after the fill: the fill still covers it
         ko.SetLayer(pcbnew.F_Cu)
         ko.SetIsRuleArea(True)
@@ -166,9 +163,140 @@ class PourTests(unittest.TestCase):
     def test_stitching_needs_fill_on_every_layer(self):
         b = pcbnew.LoadBoard(str(self.fixture("nofill", 2)))
         self.assertEqual(vias.add_stitching(b, "GND", 4.0), 0)
+        self.assertEqual(len(vias.stitch_notes), 1)
+        self.assertIn("F.Cu", vias.stitch_notes[0])
+        self.assertIn("B.Cu", vias.stitch_notes[0])
+
+    def test_stitching_net_missing_noted(self):
+        b = pcbnew.LoadBoard(str(self.fixture("nonet", 2)))
+        self.assertEqual(vias.add_stitching(b, "NOPE", 4.0), 0)
+        self.assertIn("NOPE", vias.stitch_notes[0])
+
+    def test_stitching_keeps_clear_of_own_net_pads(self):
+        b4 = pcbnew.LoadBoard(str(self.fixture("ownpad", 4)))
+        pours.make_pours(b4, _fx.cons(pours=[gnd_rule(["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"])]))
+        self.assertGreater(vias.add_stitching(b4, "GND", 1.0), 0)
+        pads = [p for f in b4.GetFootprints() for p in f.Pads()]
+        for v in new_vias(b4):
+            self.assertFalse(any(p.HitTest(v.GetPosition(), int(pcbnew.FromMM(0.3 + 0.2 - 0.01))) for p in pads))
+
+    # ---- outline algorithm -------------------------------------------------------------------------------------
+    def rboard(self, name, positions):
+        """Empty 50x50 board with one 0603 resistor (GND on pad 1) per (ref, x, y)."""
+        path = testing.make_board(self.tmp / name)
+        for ref, x, y in positions:
+            testing.add_fp(path, ref, "Resistor_SMD", "R_0603_1608Metric", (x, y), nets={"1": "GND", "2": "N_" + ref})
+        return path
+
+    @staticmethod
+    def blocks(*pairs):
+        return [Block(bid, "x", ref, [ref], None, _fx.SRC) for bid, ref in pairs]
+
+    @staticmethod
+    def pt(x, y):
+        return pcbnew.VECTOR2I(int(pcbnew.FromMM(x)), int(pcbnew.FromMM(y)))
+
+    def test_pour_on_opposite_side_of_all_front_block(self):
+        path = self.fixture("opp", 2)
+        b = pcbnew.LoadBoard(str(path))
+        zones = pours.make_pours(b, _fx.cons(blocks=[_fx.boost_block()], pours=[gnd_rule(["B.Cu"], ["B1"])]))
+        self.assertEqual([b.GetLayerName(z.GetLayer()) for z in zones], ["B.Cu"])
+        self.assertEqual(pours.notes, [])
+        ol = zones[0].Outline()
+        for fp in b.GetFootprints():
+            if fp.GetReference() in _fx.BOOST_MEMBERS:
+                self.assertTrue(ol.Contains(fp.GetPosition()), fp.GetReference())
+
+    def two_blocks(self, name, neck, extra=None):
+        path = self.rboard(name, [("R1", 10, 25), ("R2", 40, 25)])
+        b = pcbnew.LoadBoard(str(path))
+        for z in extra or []:
+            b.Add(z(b))
+        c = _fx.cons(blocks=self.blocks(("BA", "R1"), ("BB", "R2")),
+                     pours=[gnd_rule(["F.Cu"], ["BA", "BB"], neck)])
+        return b, c
+
+    def test_two_blocks_joined_by_corridor_of_neck_width(self):
+        b, c = self.two_blocks("two", 0.3)
+        zones = pours.make_pours(b, c)
+        self.assertEqual(len(zones), 1)
+        ol = zones[0].Outline()
+        self.assertEqual(ol.OutlineCount(), 1)
+        self.assertEqual(pours.widenings[zones[0].GetZoneName()], 0)
+        fill = pours._fill_of(b, c.pours[0], pcbnew.F_Cu)
+        self.assertEqual(fill.OutlineCount(), 1)               # one fill piece reaching both blocks
+        self.assertTrue(fill.Contains(self.pt(25, 25)))
+        self.assertEqual(pours.notes, [])
+        # corridor width max(2 * neck, 2.0), straight from the outline (a neck above ~1 mm cannot pass the gate's
+        # check at thermal-relief pads, so the fill is not used for the wide case)
+        area = pours.board_area(b, 0.5)
+        for neck, width in ((0.3, 2.0), (1.5, 3.0)):
+            rule = gnd_rule(["F.Cu"], ["BA", "BB"], neck)
+            o = pours.build_outline(b, c, rule, pcbnew.F_Cu, area)
+            h = width / 2.0
+            self.assertEqual(o.OutlineCount(), 1)
+            self.assertTrue(o.Contains(self.pt(25, 25 + h - 0.05)) and o.Contains(self.pt(25, 25 - h + 0.05)))
+            self.assertFalse(o.Contains(self.pt(25, 25 + h + 0.05)) or o.Contains(self.pt(25, 25 - h - 0.05)))
+
+    def test_outline_clipped_inside_board_edge_clearance(self):
+        path = self.rboard("edge", [("R1", 1.5, 25)])          # hull would reach x < 0
+        b = pcbnew.LoadBoard(str(path))
+        c = _fx.cons(blocks=self.blocks(("BA", "R1")), pours=[gnd_rule(["F.Cu"], ["BA"])])
+        zones = pours.make_pours(b, c)
+        bb = zones[0].Outline().BBox()
+        self.assertGreaterEqual(pcbnew.ToMM(bb.GetLeft()), 0.5 - 1e-3)          # Edge.Cuts at 0, clearance 0.5
+        self.assertLess(pcbnew.ToMM(bb.GetLeft()), 0.5 + 0.05)                  # and it does reach the limit
+
+    @staticmethod
+    def keepout(rect, layer=pcbnew.F_Cu):
+        def make(b):
+            z = pcbnew.ZONE(b)
+            z.SetLayer(layer)
+            z.SetIsRuleArea(True)
+            z.SetDoNotAllowZoneFills(True)
+            z.SetDoNotAllowTracks(False)
+            z.SetDoNotAllowVias(False)
+            z.SetDoNotAllowPads(False)
+            z.SetDoNotAllowFootprints(False)
+            z.Outline().AddOutline(PourTests.rect(*rect))
+            return z
+        return make
+
+    def test_outline_excludes_keepout_on_pour_layer(self):
+        path = self.rboard("ko", [("R1", 25, 25)])
+        b = pcbnew.LoadBoard(str(path))
+        b.Add(self.keepout((25.9, 23.0, 28.0, 27.0))(b))
+        c = _fx.cons(blocks=self.blocks(("BA", "R1")), pours=[gnd_rule(["F.Cu"], ["BA"])])
+        zones = pours.make_pours(b, c)
+        ol = zones[0].Outline()
+        self.assertFalse(ol.Contains(self.pt(26.2, 25)))
+        self.assertTrue(ol.Contains(self.pt(23.9, 25)))
+        # a keepout on another layer does not cut this pour
+        b2 = pcbnew.LoadBoard(str(path))
+        b2.Add(self.keepout((25.9, 23.0, 28.0, 27.0), pcbnew.B_Cu)(b2))
+        self.assertTrue(pours.make_pours(b2, c)[0].Outline().Contains(self.pt(26.2, 25)))
+
+    def test_neck_retry_widens_corridor_until_it_passes(self):
+        # a keepout 1.9 mm tall across the 2.0 mm corridor leaves two 0.05 mm slivers; at 3.0 mm they are 0.55 mm
+        b, c = self.two_blocks("retry", 0.3, [self.keepout((18.0, 24.05, 32.0, 25.95))])
+        zones = pours.make_pours(b, c)
+        self.assertEqual(pours.widenings[zones[0].GetZoneName()], 1)
+        self.assertEqual(pours.notes, [])
+        self.assertTrue(zones[0].Outline().Contains(self.pt(25, 25 + 1.5 - 0.05)))      # now 3.0 mm wide
+
+    def test_neck_retry_gives_up_and_reports(self):
+        b, c = self.two_blocks("giveup", 0.3, [self.keepout((18.0, 20.0, 32.0, 30.0))])
+        zones = pours.make_pours(b, c)
+        self.assertEqual(pours.widenings[zones[0].GetZoneName()], pours.MAX_WIDEN)
+        self.assertEqual(len(pours.notes), 1)
+        self.assertIn("after %d corridor widenings" % pours.MAX_WIDEN, pours.notes[0])
+
+    def test_plane_and_block_pour_get_distinct_names(self):
+        b = pcbnew.LoadBoard(str(self.fixture("names", 2)))
+        c = _fx.cons(blocks=[_fx.boost_block()], pours=[gnd_rule(["F.Cu"]), gnd_rule(["F.Cu"], ["B1"])])
+        zones = pours.make_pours(b, c)
+        self.assertEqual(sorted(z.GetZoneName() for z in zones), ["pcb-route:GND:F.Cu", "pcb-route:GND:F.Cu:plane"])
 
 
 if __name__ == "__main__":
     unittest.main()
-
-
