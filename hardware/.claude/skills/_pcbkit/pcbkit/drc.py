@@ -16,6 +16,8 @@ from .results import CheckResult, Offender
 sys.dont_write_bytecode = True
 
 NOISE = re.compile(r"memory leak|image handler")
+# the spec requires 0 of these whatever waivers.yaml says
+NEVER_WAIVED = {"unconnected", "parity", "unconnected_items", "schematic_parity"}
 
 
 @dataclass
@@ -76,9 +78,13 @@ def absolute_gate(report, waivers):
     groups["unconnected"] += report.get("unconnected_items", [])
     groups["parity"] += report.get("schematic_parity", [])
     allowed = Counter()
+    notes = []
     for w in waivers:
+        if w.type in NEVER_WAIVED:
+            notes.append("waiver for %s ignored: the gate requires 0 unconnected and 0 parity items" % w.type)
+            continue
         allowed[w.type] += w.count
-    offenders, notes = [], []
+    offenders = []
     for typ, items in groups.items():
         extra = items[allowed[typ]:] if allowed[typ] else items
         for it in extra:

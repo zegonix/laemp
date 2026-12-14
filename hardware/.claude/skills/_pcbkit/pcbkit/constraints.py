@@ -105,11 +105,15 @@ class Constraints:
     pours: List[PourRule] = field(default_factory=list)
     heat: List[HeatCopper] = field(default_factory=list)
     fixed: List[str] = field(default_factory=list)
+    # anchors of switching regulators for which no loop rule exists: the gate's loops check fails on each of them
+    loops_unknown: List[str] = field(default_factory=list)
 
     @property
     def tbd(self):
         return [n.net for n in self.nets if n.current_a is None]
 
+
+_PLAIN_LISTS = ("flow", "fixed", "loops_unknown")
 
 # section name in the file -> rule dataclass
 _SECTIONS = {
@@ -149,7 +153,7 @@ def _build(cls, d):
 def load_constraints(path):
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     kwargs = {"board": data.get("board", "")}
-    for name in ("flow", "fixed"):
+    for name in _PLAIN_LISTS:
         kwargs[name] = list(data.get(name) or [])
     for name, cls in _SECTIONS.items():
         kwargs[name] = [_build(cls, d) for d in (data.get(name) or [])]
@@ -164,8 +168,11 @@ def _lst(v):
     return v if isinstance(v, (list, tuple)) else []
 
 
-def validate(c, board_refs, board_nets):
-    """Return error strings; empty list means valid. Never raises on a loaded file."""
+def validate(c, board_refs, board_nets, board_pads=None):
+    """Return error strings; empty list means valid. Never raises on a loaded file.
+
+    board_pads: optional {ref: set of pad numbers}; when given, the pads named by loops, keep_near.to_pad and heat.pad
+    must exist on the board (a stale pad is named as REF.PAD)."""
     errs = []
 
     for section in _SECTIONS:
@@ -179,7 +186,7 @@ def validate(c, board_refs, board_nets):
                 elif (f.name in _LIST_FIELDS and v is not None
                       and not isinstance(v, (list, tuple))):
                     errs.append(f"field {section}[{i}].{f.name} must be a list")
-    for name in ("flow", "fixed"):
+    for name in _PLAIN_LISTS:
         v = getattr(c, name)
         if v is not None and not isinstance(v, list):
             errs.append(f"field {name} must be a list")
@@ -204,6 +211,12 @@ def validate(c, board_refs, board_nets):
         if n not in board_nets:
             errs.append(f"{where}: unknown net '{n}' (not on the board)")
 
+    def pad(where, r, num):
+        if board_pads is None or r is None or num is None or r not in board_refs:
+            return                                  # unknown refs are reported by ref()
+        if str(num) not in board_pads.get(r, ()):
+            errs.append(f"{where}: stale pad {r}.{num} (the part has no such pad on the board)")
+
     def side(where, s):
         if s is None:
             return
@@ -221,13 +234,14 @@ def validate(c, board_refs, board_nets):
     for lp in c.loops:
         w = f"loop {lp.id}"
         src(w, lp)
-        for j, pad in enumerate(_lst(lp.pads)):
-            if (not isinstance(pad, (list, tuple)) or len(pad) != 2
-                    or not all(isinstance(x, str) for x in pad)):
-                errs.append(f"{w}: malformed pad entry pads[{j}] {pad!r} "
+        for j, p in enumerate(_lst(lp.pads)):
+            if (not isinstance(p, (list, tuple)) or len(p) != 2
+                    or not all(isinstance(x, str) for x in p)):
+                errs.append(f"{w}: malformed pad entry pads[{j}] {p!r} "
                             "(expected [ref, pad_number])")
                 continue
-            ref(w + " pad", pad[0])
+            ref(w + " pad", p[0])
+            pad(w, p[0], p[1])
         if lp.sw_net:
             net(w + " sw_net", lp.sw_net)
     for n in c.nets:
@@ -239,6 +253,7 @@ def validate(c, board_refs, board_nets):
         src(w, k)
         ref(w, k.ref)
         ref(w, k.to_ref)
+        pad(w, k.to_ref, k.to_pad)
     for k in c.keep_apart:
         w = f"keep_apart {k.a} / {k.b}"
         src(w, k)
@@ -254,7 +269,18 @@ def validate(c, board_refs, board_nets):
         w = f"heat {h.ref}"
         src(w, h)
         ref(w, h.ref)
+        pad(w, h.ref, h.pad)
     for r in _lst(c.fixed):
         ref("fixed", r)
+    for r in _lst(c.loops_unknown):
+        ref("loops_unknown", r)
     return errs
+
+
+def pad_table(footprints):
+    """{ref: set of pad numbers} of pcbnew footprints, the `board_pads` argument of validate()."""
+    out = {}
+    for f in footprints:
+        out.setdefault(f.GetReference(), set()).update(str(p.GetNumber()) for p in f.Pads())
+    return out
 

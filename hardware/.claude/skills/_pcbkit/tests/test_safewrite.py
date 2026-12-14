@@ -69,6 +69,25 @@ class SafeWriteTests(unittest.TestCase):
         self.assertTrue((b.parent / "fp-lib-table").exists())
         self.assertEqual(safewrite.file_hash(b), safewrite.file_hash(self.board))
 
+    def test_scratch_copy_takes_project_libraries_and_rules(self):           # final review I4
+        lib = self.proj / "laemp.pretty"
+        lib.mkdir()
+        (lib / "Part.kicad_mod").write_text("(footprint Part)")
+        (lib / "_autosave-Part.kicad_mod").write_text("x")
+        (self.proj / "laemp.kicad_dru").write_text("(version 1)")
+        (self.proj / "laemp.kicad_sym").write_text("(kicad_symbol_lib)")
+        (self.proj / "sym-lib-table").write_text("t")
+        (self.proj / "_autosave-laemp.kicad_pcb").write_text("x")
+        (self.proj / "~laemp.kicad_pcb.lck").write_text("x")
+        b = safewrite.scratch_copy(self.board, self.tmp / "work")
+        d = b.parent
+        self.assertEqual((d / "laemp.pretty" / "Part.kicad_mod").read_text(), "(footprint Part)")
+        self.assertFalse((d / "laemp.pretty" / "_autosave-Part.kicad_mod").exists())
+        for name in ("laemp.kicad_dru", "laemp.kicad_sym", "sym-lib-table", "fp-lib-table"):
+            self.assertTrue((d / name).is_file(), name)
+        self.assertFalse((d / "_autosave-laemp.kicad_pcb").exists())
+        self.assertFalse((d / "~laemp.kicad_pcb.lck").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

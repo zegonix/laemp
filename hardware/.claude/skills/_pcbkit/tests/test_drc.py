@@ -26,6 +26,15 @@ class AbsoluteGateTests(unittest.TestCase):
         self.assertEqual(len(r.offenders), 1)
         self.assertEqual((r.offenders[0].x, r.offenders[0].y), (1.5, 2.5))
 
+    def test_waivers_never_cover_unconnected_or_parity(self):                # final review minor: spec requires 0
+        report = {"violations": [], "unconnected_items": [{}], "schematic_parity": [{}, {}]}
+        r = drc.absolute_gate(report, [drc.Waiver("unconnected", 5, None, "x"), drc.Waiver("parity", 5, None, "y")])
+        self.assertFalse(r.passed)
+        self.assertEqual(sorted(o.what for o in r.offenders), ["parity", "parity", "unconnected"])
+        self.assertTrue(any("ignored" in n and "unconnected" in n for n in r.notes), r.notes)
+        self.assertTrue(any("ignored" in n and "parity" in n for n in r.notes), r.notes)
+        self.assertFalse(any("waived" in n for n in r.notes), r.notes)
+
     def test_load_waivers(self):
         p = Path(tempfile.mkdtemp()) / "waivers.yaml"
         p.write_text("waivers:\n  - {type: items_not_allowed, count: 2, ref: A1, note: keepout}\n")

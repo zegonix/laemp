@@ -121,6 +121,33 @@ class ConstraintTests(unittest.TestCase):
             d["loops"][0].pop("sw_net")
         self.assertEqual(self._edited(mut), [])
 
+    def test_loops_unknown_roundtrip_and_validation(self):                  # final review C2
+        c = sample_constraints()
+        c.loops_unknown = ["U1"]
+        save_constraints(c, self.tmp / "c.yaml")
+        back = load_constraints(self.tmp / "c.yaml")
+        self.assertEqual(back.loops_unknown, ["U1"])
+        self.assertEqual(validate(back, ALL_REFS, ALL_NETS), [])
+        back.loops_unknown = ["U77"]
+        self.assertTrue(any("U77" in e for e in validate(back, ALL_REFS, ALL_NETS)))
+        # an old file without the key loads as empty
+        data = yaml.safe_load((self.tmp / "c.yaml").read_text(encoding="utf-8"))
+        data.pop("loops_unknown")
+        (self.tmp / "c.yaml").write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        self.assertEqual(load_constraints(self.tmp / "c.yaml").loops_unknown, [])
+
+    def test_validate_names_stale_pad_numbers(self):                        # final review minor
+        pads = {"U1": {"1", "2", "3", "9"}, "C1": {"1", "2"}, "D1": {"1", "2"}, "C2": {"1", "2"}}
+        self.assertEqual(validate(sample_constraints(), ALL_REFS, ALL_NETS, pads), [])
+        c = sample_constraints()
+        c.loops[0].pads[1] = ("C1", "7")
+        c.keep_near[0].to_pad = "33"
+        c.heat[0].pad = "44"
+        errs = " | ".join(validate(c, ALL_REFS, ALL_NETS, pads))
+        self.assertIn("C1.7", errs)
+        self.assertIn("U1.33", errs)
+        self.assertIn("U1.44", errs)
+
     def test_tbd_lists_nets_without_current(self):
         c = sample_constraints(); c.nets[0].current_a = None
         self.assertEqual(c.tbd, ["VIN", "FB"])

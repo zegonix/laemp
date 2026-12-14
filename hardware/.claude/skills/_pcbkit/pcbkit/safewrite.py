@@ -8,8 +8,18 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-_PROJECT_GLOBS = ("*.kicad_pcb", "*.kicad_pro", "*.kicad_sch")
+# what a DRC with schematic parity needs: boards, project, schematics, project symbol libraries, custom rules and the
+# library tables (the same set as kicad-route-cleanup's run_cleanup.copy_project), plus project footprint libraries
+_PROJECT_GLOBS = ("*.kicad_pcb", "*.kicad_pro", "*.kicad_sch", "*.kicad_sym", "*.kicad_dru", "*-lib-table")
 _PROJECT_NAMES = ("sym-lib-table", "fp-lib-table")
+_LIB_DIR_GLOB = "*.pretty"
+
+
+def _skip(name):
+    """KiCad's own temporary and backup files are never copied."""
+    n = name.lower()
+    return (n.startswith("~") or n.startswith("_autosave-") or n.endswith(".lck") or n.endswith(".bak")
+            or n.endswith("-bak") or n.endswith(".tmp-apply"))
 
 
 class ProjectOpen(Exception):
@@ -35,14 +45,22 @@ def file_hash(path):
 
 
 def scratch_copy(board, work):
-    """Copy the project files next to `board` into work/proj and return the copied board path."""
+    """Copy the project files next to `board` into work/proj and return the copied board path: boards, project,
+    schematics, *.kicad_sym, *.kicad_dru, the library tables and every *.pretty footprint library folder (a
+    ${KIPRJMOD} library missing from the copy shows up as lib_footprint_issues in every DRC). Autosave, lock and
+    backup files are skipped."""
     board = Path(board)
     dest = Path(work) / "proj"
     dest.mkdir(parents=True, exist_ok=True)
     src = board.parent
     files = [p for g in _PROJECT_GLOBS for p in src.glob(g)] + [src / n for n in _PROJECT_NAMES if (src / n).is_file()]
-    for p in files:
-        shutil.copy2(p, dest / p.name)
+    for p in dict.fromkeys(files):
+        if p.is_file() and not _skip(p.name):
+            shutil.copy2(p, dest / p.name)
+    for d in src.glob(_LIB_DIR_GLOB):
+        if d.is_dir() and not _skip(d.name):
+            shutil.copytree(d, dest / d.name, dirs_exist_ok=True,
+                            ignore=lambda _dir, names: [n for n in names if _skip(n)])
     return dest / board.name
 
 
