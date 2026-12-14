@@ -27,8 +27,27 @@ def pad_pos(board_path, ref, num):
     raise KeyError(ref)
 
 
-def plane_cons():
-    return _fx.cons(pours=[PourRule("GND", ["In1.Cu"], 0.3, [], False, 0, _fx.SRC)])
+def add_via(board, net, pos, locked=False):
+    def go(b):
+        v = pcbnew.PCB_VIA(b)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetPosition(pcbnew.VECTOR2I(int(round(pcbnew.FromMM(pos[0]))), int(round(pcbnew.FromMM(pos[1])))))
+        v.SetWidth(pcbnew.FromMM(0.6))
+        v.SetDrill(pcbnew.FromMM(0.3))
+        v.SetNet(b.FindNet(net))
+        v.SetLocked(locked)
+        b.Add(v)
+    testing._edit(board, go)
+
+
+def open_links(board_path):
+    """Ratsnest links left with the zones filled."""
+    b = pcbnew.LoadBoard(str(board_path))
+    pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+    return freeroute.unrouted_count(b)
+
+
+def plane_cons():    return _fx.cons(pours=[PourRule("GND", ["In1.Cu"], 0.3, [], False, 0, _fx.SRC)])
 
 
 class FreerouteTests(unittest.TestCase):
@@ -118,21 +137,35 @@ class FreerouteTests(unittest.TestCase):
         b = pcbnew.LoadBoard(str(board))
         self.assertEqual(len([t for t in b.Tracks() if t.GetNetname() == "GND"]), 1)
 
-    def test_post_clean_removes_redundant_pour_net_copper_and_keeps_locked(self):
+    def _gnd_board(self):
+        """4-layer boost with a filled GND plane on In1; a locked GND via in C1.2 joins that pad to the plane. Returns the
+        board plus the position of the pad."""
         board, _ = testing.boost_fixture(self.tmp, layers=4)
         testing.add_zone(board, "GND", "In1.Cu", (1, 1, 49, 49))
-        # a GND via on each GND pad would join the plane; here: one unlocked redundant via-less track on a net that the
-        # zone already serves is not constructible without vias, so check the locked rule instead
-        testing.add_track(board, "GND", [pad_pos(board, "C1", "2"), pad_pos(board, "R2", "2")], 0.3)
+        pos = pad_pos(board, "C1", "2")
+        add_via(board, "GND", pos, locked=True)
+        return board, pos
+
+    def test_post_clean_removes_pour_net_copper_the_zone_makes_redundant(self):
+        board, pos = self._gnd_board()
+        add_via(board, "GND", (pos[0] + 0.6, pos[1]))                               # a second, unlocked via in the same pad
+        testing.add_track(board, "GND", [pos, (pos[0], pos[1] + 2.0)], 0.3)         # and an unlocked stub
+        before = open_links(board)
+        res = freeroute.post_clean(board, plane_cons(), ["In1.Cu"])
+        self.assertEqual(res["pour_items_removed"], 2)
+        self.assertEqual(res["restored_nets"], [])
         b = pcbnew.LoadBoard(str(board))
-        for t in b.Tracks():
-            t.SetLocked(True)
-        pcbnew.SaveBoard(str(board), b)
+        gnd = [t for t in b.Tracks() if t.GetNetname() == "GND"]
+        self.assertEqual(len(gnd), 1)                                                # only the locked via is left
+        self.assertTrue(gnd[0].IsLocked() and gnd[0].GetClass() == "PCB_VIA")
+        self.assertEqual(open_links(board), before)                                  # nothing became unconnected
+
+    def test_post_clean_keeps_locked_pour_net_copper(self):
+        board, _ = self._gnd_board()
         res = freeroute.post_clean(board, plane_cons(), ["In1.Cu"])
         self.assertEqual(res["pour_items_removed"], 0)
         self.assertEqual(res["restored_nets"], [])
         self.assertEqual(len([t for t in pcbnew.LoadBoard(str(board)).Tracks()]), 1)
-
     def test_run_raises_toolmissing_for_missing_exe(self):
         import os
         from pcbkit import config

@@ -123,6 +123,8 @@ class Ctx:
         return float(self.classes.get(name, self.classes["Default"]).get("clearance") or 0.2)
 
     def remove(self, t):
+        if t.IsLocked():
+            return                                       # locked copper is never removed (safety net behind the passes)
         if id(t) not in self.dead:
             self.dead.add(id(t)); self.pending_remove.append(t)
 

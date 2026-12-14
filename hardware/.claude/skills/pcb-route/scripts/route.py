@@ -10,6 +10,7 @@ import sys
 
 sys.dont_write_bytecode = True
 import argparse  # noqa: E402
+import traceback  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
@@ -70,6 +71,26 @@ def _refill_file(path):
         pro.write_bytes(keep)
 
 
+def locked_snapshot(board_path):
+    """Hashable description of every locked track and via plus every footprint position of a board file: what the
+    clean-up must not change."""
+    b = pn.LoadBoard(str(board_path))
+    out = []
+    for t in b.Tracks():
+        if not t.IsLocked():
+            continue
+        if t.GetClass() == "PCB_VIA":
+            p = t.GetPosition()
+            out.append(("via", t.GetNetname(), p.x, p.y, t.GetWidth(pn.F_Cu), t.GetDrill()))
+        else:
+            s, e = t.GetStart(), t.GetEnd()
+            out.append(("track", t.GetNetname(), t.GetLayerName(), s.x, s.y, e.x, e.y, t.GetWidth()))
+    for f in b.GetFootprints():
+        p = f.GetPosition()
+        out.append(("part", f.GetReference(), p.x, p.y, f.GetOrientation().AsDegrees(), f.GetLayer()))
+    return out
+
+
 def _unrouted_nets(board_path, tmp):
     report = drc.run_drc(board_path, Path(tmp) / "unrouted.json", parity=False)
     nets = set()
@@ -82,7 +103,8 @@ def _unrouted_nets(board_path, tmp):
 def run_cleanup(board, work, keep_refs):
     """run_cleanup.py as a subprocess on the project board. Returns (ok, message, accepted board or None)."""
     script = _SKILLS / "kicad-route-cleanup" / "scripts" / "run_cleanup.py"
-    cmd = [sys.executable, "-I", "-W", "ignore", "-B", str(script), str(board), "--work", str(work)]
+    cmd = [sys.executable, "-I", "-W", "ignore", "-B", str(script), str(board), "--work", str(work),
+           "--kicad-cli", str(config.kicad_cli())]
     if keep_refs:
         cmd += ["--pass-args", "--keep " + ",".join(keep_refs)]
     try:
@@ -117,20 +139,28 @@ def main(argv=None):
     ap.add_argument("--freerouting-timeout", type=int, default=freeroute.DEFAULT_TIMEOUT_S)
     a = ap.parse_args(argv)
     work = Path(a.work)
+    md = []                                                 # filled by _run; written whatever happens
     try:
-        return _run(a, work)
+        return _run(a, work, md)
     except config.ToolMissing as e:
         print("error: %s" % e, file=sys.stderr)
+        md += ["## Run failed", "", "- %s" % e, ""]
         return 2
     except gate.StaleConstraints as e:
         print("error: %s" % e, file=sys.stderr)
+        md += ["## Run failed", "", "- %s" % e, ""]
         return 2
     except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
         print("route error: %s" % e, file=sys.stderr)
+        md += ["## Run failed", "", "- %s: %s" % (type(e).__name__, e), ""]
         return 2
+    finally:
+        if md and work.is_dir():
+            (work / "route.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 
 
-def _run(a, work):
+def _run(a, work, md):
     board = Path(a.board)
     if not board.is_file():
         raise FileNotFoundError("board not found: %s" % board)
@@ -146,8 +176,9 @@ def _run(a, work):
     ctx = rc_common.Ctx(str(proj_board))
     netroute.view(ctx)
     planes = plane_layers(c, ctx)
-    keep_refs = list(dict.fromkeys([f.GetReference() for f in ctx.fps if f.IsLocked()] + split_refs(a.keep)))
-    md = ["# Route report", "", "- Board: `%s`" % board, "- Constraints: `%s`" % a.constraints,
+    # no part moves after the placement checkpoint: every footprint is kept in place by the clean-up
+    keep_refs = list(dict.fromkeys([f.GetReference() for f in ctx.fps] + split_refs(a.keep)))
+    md += ["# Route report", "", "- Board: `%s`" % board, "- Constraints: `%s`" % a.constraints,
           "- Routed board: `%s`" % proj_board,
           "- Plane layers (whole-board pours): %s" % (", ".join(planes) or "none"), ""]
 
@@ -185,12 +216,19 @@ def _run(a, work):
     md += ["## Post-clean", ""] + ["- %s: %s" % (k, pc[k]) for k in (
         "plane_tracks_removed", "pour_items_removed", "restored_nets", "dangling_removed", "dangling_left", "rounds")] + [""]
     # stage 8: route clean-up (its failure is recorded, the run goes on to the gate)
+    before_locked = locked_snapshot(proj_board)
     ok, msg, accepted = run_cleanup(proj_board, work / "cleanup", keep_refs)
-    md += ["## Route clean-up", "", "- kept in place: %s" % (", ".join(keep_refs) or "none")]
-    if ok:
+    md += ["## Route clean-up", "", "- parts kept in place: all %d footprints" % len(ctx.fps)]
+    changed = sorted(set(before_locked) ^ set(locked_snapshot(accepted))) if ok else []
+    if ok and changed:
+        md += ["- cleanup changed locked copper: %s; cleanup result discarded"
+               % "; ".join(str(x) for x in changed[:10]) + (" ..." if len(changed) > 10 else "")]
+        ok = False
+        msg = None
+    elif ok:
         shutil.copy2(accepted, proj_board)
         md += ["- accepted board copied back; its own report: `%s`" % (work / "cleanup" / "report.md")]
-    else:
+    if not ok and msg is not None:
         md += ["- **clean-up failed, the board is the post-clean result**: %s" % msg]
     md.append("")
     _refill_file(proj_board)
@@ -202,7 +240,6 @@ def _run(a, work):
     # gate
     results = gate.run_gate(proj_board, c, waivers, "routed")
     md += ["## Gate (stage routed)", ""] + gate.render_md(proj_board, "routed", results, c).splitlines()[2:]
-    (work / "route.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     for r in results:
         print("%-12s %-7s value=%s limit=%s" % (r.name, "ok" if r.passed else "FAIL", gate._fmt(r.value), gate._fmt(r.limit)))
     print("routed board: %s\nreport: %s" % (proj_board, work / "route.md"))

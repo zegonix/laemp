@@ -1,4 +1,6 @@
 import _paths  # noqa: F401
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -8,7 +10,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import _fx  # noqa: E402
+import pcbnew as pn  # noqa: E402
 import rc_common  # noqa: E402
+import shutil  # noqa: E402
 import route  # noqa: E402
 from pcbkit import config, drc, testing  # noqa: E402
 from pcbkit.constraints import PourRule, save_constraints  # noqa: E402
@@ -33,6 +37,11 @@ def run_route(board, cfile, work, env=None, extra=()):
     p = subprocess.run(cmd, capture_output=True, text=True, env=e, timeout=1500)
     out = "\n".join(l for l in (p.stdout + p.stderr).splitlines() if "memory leak" not in l and "image handler" not in l)
     return p.returncode, out
+
+
+def positions(board):
+    b = pn.LoadBoard(str(board))
+    return {f.GetReference(): (f.GetPosition().x, f.GetPosition().y, f.GetOrientation().AsDegrees()) for f in b.GetFootprints()}
 
 
 def drc_unconnected(board):
@@ -89,6 +98,63 @@ class RouteCliTests(unittest.TestCase):
         self.assertTrue(routed.is_file())
         self.assertEqual(drc_unconnected(routed), 0)
         self.assertEqual(board.read_bytes(), before)
+        self.assertIn("## Post-clean", report)
+        self.assertIn("dangling_left", report)
+        self.assertIn("## Route clean-up", report)
+        # the clean-up's outcome is recorded: accepted, discarded or failed
+        self.assertRegex(report, r"accepted board copied back|cleanup result discarded|clean-up failed")
+        # no part moved after the placement checkpoint
+        self.assertEqual(positions(routed), positions(board))
+
+    def test_cleanup_that_changes_locked_copper_is_discarded(self):
+        board, _ = testing.boost_fixture(self.tmp)
+        cfile = write_constraints(self.tmp / "c.yaml")
+        work = self.tmp / "work"
+        changed = []
+
+        def fake_cleanup(proj_board, cwork, keep_refs):
+            self.assertIn("U1", keep_refs)                                    # every footprint is kept in place
+            acc = Path(cwork) / "accepted.kicad_pcb"
+            acc.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(proj_board, acc)
+            b = pn.LoadBoard(str(acc))
+            t = next(t for t in b.Tracks() if t.IsLocked() and t.GetClass() == "PCB_TRACK")
+            t.SetWidth(t.GetWidth() + pn.FromMM(0.07))
+            changed.append((t.GetNetname(), t.GetWidth()))
+            pn.SaveBoard(str(acc), b)
+            return True, "fake", acc
+
+        real = route.run_cleanup
+        route.run_cleanup = fake_cleanup
+        try:
+            rc = route.main([str(board), "--constraints", str(cfile), "--work", str(work)])
+        finally:
+            route.run_cleanup = real
+        self.assertIn(rc, (0, 1))
+        self.assertIn("cleanup changed locked copper", (work / "route.md").read_text(encoding="utf-8"))
+        self.assertIn("cleanup result discarded", (work / "route.md").read_text(encoding="utf-8"))
+        final = pn.LoadBoard(str(work / "proj" / board.name))
+        self.assertFalse(any((t.GetNetname(), t.GetWidth()) in changed for t in final.Tracks()
+                             if t.GetClass() == "PCB_TRACK" and t.IsLocked()))
+
+    def test_route_md_survives_a_mid_run_failure(self):
+        board, _ = testing.boost_fixture(self.tmp)
+        cfile = write_constraints(self.tmp / "c.yaml")
+        work = self.tmp / "work"
+        real = route.freeroute.run
+
+        def boom(*a, **k):
+            raise RuntimeError("freerouting blew up")
+        route.freeroute.run = boom
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):                     # the traceback is expected here
+                rc = route.main([str(board), "--constraints", str(cfile), "--work", str(work)])
+        finally:
+            route.freeroute.run = real
+        self.assertEqual(rc, 2)
+        report = (work / "route.md").read_text(encoding="utf-8")
+        self.assertIn("Stage 1: switching loops", report)
+        self.assertIn("freerouting blew up", report)
 
 
 if __name__ == "__main__":

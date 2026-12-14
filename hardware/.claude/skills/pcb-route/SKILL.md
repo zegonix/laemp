@@ -33,8 +33,9 @@ Details of the Freerouting handling: `references/freerouting.md`.
 1. **Preflight.** Confirm the placement checkpoint was accepted and `constraints.yaml` matches the board (a stale
    file stops the run with exit 2 and names the part or net). Look for `~*.lck` in the project folder: if KiCad
    has the project open, ask the user to close it before any apply. Note the board's hash.
-2. **Run `route.py`** on the placed board with `--keep` for parts that must never move (the clean-up already
-   keeps locked footprints, connectors, holes, fiducials and test points).
+2. **Run `route.py`** on the placed board. No part moves after the placement checkpoint: every footprint is kept
+   in place by the clean-up, and locked copper (stage tracks, thermal/stitching vias) is never changed by it. If a
+   clean-up result changes locked copper it is discarded and `route.md` says so.
 3. **Read `DIR/route.md`.** Per stage: routed, failed with reason, skipped, notes (pour widenings, stitching
    notes); then the unrouted nets after Freerouting and the gate table. A failed critical leg or a loop over its
    area limit is a placement problem: say so and propose moving parts (go back to pcb-place) instead of papering

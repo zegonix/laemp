@@ -50,6 +50,8 @@ def pass_tidy(run):
     g = ctx.build_graph()
     seen = {}
     for t in g.tracks:
+        if t.IsLocked():                                   # locked copper is intent: never touched
+            continue
         net, layer = t.GetNetname(), t.GetLayer()
         a, c = P(t.GetStart()), P(t.GetEnd())
         if dist(a, c) < 0.001:
@@ -67,6 +69,8 @@ def pass_tidy(run):
     for _ in range(30):
         g = ctx.build_graph(); changed = False
         for t in g.tracks:
+            if t.IsLocked():
+                continue
             net, layer = t.GetNetname(), t.GetLayer()
             for pt in (P(t.GetStart()), P(t.GetEnd())):
                 tm = g.terminal(net, layer, pt)
@@ -78,7 +82,7 @@ def pass_tidy(run):
     g = ctx.build_graph()
     for v in ctx.vias():
         net, pos = v.GetNetname(), P(v.GetPosition())
-        if net in ctx.zone_nets or any(p.HitTest(v.GetPosition(), 0) for p in ctx.pads):
+        if v.IsLocked() or net in ctx.zone_nets or any(p.HitTest(v.GetPosition(), 0) for p in ctx.pads):
             continue
         r = U(v.GetWidth(pn.F_Cu)) / 2 + 1e-3
         if not any(t.GetNetname() == net and (dist(P(t.GetStart()), pos) <= r or dist(P(t.GetEnd()), pos) <= r) for t in g.tracks):
@@ -95,7 +99,8 @@ def merge_collinear(run):
             if len(lst) != 2:
                 continue
             (s1, w1), (s2, w2) = lst
-            if id(s1) in used or id(s2) in used or s1 is s2 or abs(s1.GetWidth() - s2.GetWidth()) > 1:
+            if id(s1) in used or id(s2) in used or s1 is s2 or abs(s1.GetWidth() - s2.GetWidth()) > 1 \
+                    or s1.IsLocked() or s2.IsLocked():
                 continue
             j = g.endpoint(s1, w1)
             if g.terminal(net, layer, j) is not None:
@@ -126,12 +131,12 @@ def pass_vias(run):
     g = ctx.build_graph()
     for v in ctx.vias():
         net, pos = v.GetNetname(), P(v.GetPosition())
-        if net in ctx.zone_nets or any(p.HitTest(v.GetPosition(), 0) for p in ctx.pads) or not run.region_ok([pos]):
+        if v.IsLocked() or net in ctx.zone_nets or any(p.HitTest(v.GetPosition(), 0) for p in ctx.pads) or not run.region_ok([pos]):
             continue
         r = U(v.GetWidth(pn.F_Cu)) / 2 + 1e-3
         at = tracks_at(g, net, pos, r)
         layers = {t.GetLayer() for t, _ in at}
-        if len(at) < 2 or len(layers) != 1:
+        if len(at) < 2 or len(layers) != 1 or any(t.IsLocked() for t, _ in at):
             continue
         layer = next(iter(layers))
         off = [(t, w) for t, w in at if key(g.endpoint(t, w)) != key(pos)]
@@ -144,7 +149,8 @@ def pass_vias(run):
     done = set()
     for ch in g.chains():
         (ka, va), (kb, vb) = ch.term
-        if ka != "via" or kb != "via" or va is vb or ch.net in ctx.zone_nets or ch.length() > 10.0:
+        if ka != "via" or kb != "via" or va is vb or ch.net in ctx.zone_nets or ch.length() > 10.0 \
+                or va.IsLocked() or vb.IsLocked() or any(s.IsLocked() for s in ch.segs):
             continue
         if id(va) in done or id(vb) in done or id(va) in ctx.dead or id(vb) in ctx.dead:
             continue
@@ -182,7 +188,7 @@ def pass_straighten(run):
     ctx, n = run.ctx, 0
     g = ctx.build_graph()
     for ch in g.chains():
-        if len(ch.segs) < 2 or any(id(s) in g.anchored for s in ch.segs):
+        if len(ch.segs) < 2 or any(id(s) in g.anchored or s.IsLocked() for s in ch.segs):
             continue
         pts, ws = ch.pts, ch.widths()
         lo, hi = 0, len(pts) - 1
@@ -230,7 +236,7 @@ def pass_angles(run):
         if len(lst) != 2:
             continue
         (s1, w1), (s2, w2) = lst
-        if id(s1) in used or id(s2) in used:
+        if id(s1) in used or id(s2) in used or s1.IsLocked() or s2.IsLocked():
             continue
         j = g.endpoint(s1, w1)
         if g.terminal(net, layer, j) is not None:
@@ -259,6 +265,8 @@ def pass_unify(run):
     ctx, n, neck = run.ctx, 0, run.args.neck
     g = ctx.build_graph()
     for ch in g.chains():
+        if any(s.IsLocked() for s in ch.segs):
+            continue
         ws = ch.widths(); cw = ctx.class_width(ch.segs[0])
         L = [dist(ch.pts[i], ch.pts[i + 1]) for i in range(len(ch.segs))]
         pad_end = {}
@@ -360,7 +368,7 @@ def pass_reroute(run):
     g = ctx.build_graph(); t0 = time.time()
     targets = []
     for ch in g.chains():
-        if any(id(s) in g.anchored for s in ch.segs) or "free" in (ch.term[0][0], ch.term[1][0]):
+        if any(id(s) in g.anchored or s.IsLocked() for s in ch.segs) or "free" in (ch.term[0][0], ch.term[1][0]):
             continue
         pts, ws = ch.pts, ch.widths(); cw = ctx.class_width(ch.segs[0])
         lo, hi = 0, len(pts) - 1
@@ -446,7 +454,7 @@ def pass_nudge(run):
                 for w, pt in ((0, t.GetStart()), (1, t.GetEnd())):
                     if p.HitTest(pt, 0):
                         att.append((t, w))
-        if not att:
+        if not att or any(t.IsLocked() for t, _ in att):    # moving the part would drag locked copper
             continue
         others = [o for o in ctx.fps if o is not f and o.GetLayer() == layer and o.GetCourtyard(side_crt(o)).OutlineCount()]
         crt0 = pn.SHAPE_POLY_SET(f.GetCourtyard(side_crt(f)))
