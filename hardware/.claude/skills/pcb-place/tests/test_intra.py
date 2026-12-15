@@ -111,6 +111,13 @@ class IntraTest(unittest.TestCase):
         self.assertGreater(d, 0.1)
         self.assertEqual(self.poses.unmet, [])
 
+    def test_tightest_keep_near_rule_is_placed_first(self):             # ruling R22 (laemp R7/R8 vs bulk caps)
+        # C1 (loose, 5 mm) comes before C3 (tight, 2 mm) in member order; both want the spot next to U1.5. Placed in
+        # member order C3 ends 2.7 mm away (unmet); tightest first it gets the spot and C1 still meets its 5 mm
+        near = [KeepNear("C1", "U1", "5", 5.0, SRC), KeepNear("C3", "U1", "5", 2.0, SRC)]
+        poses = intra.place_block(self.b, u1_block(), [u1_loop()], near, None, [])
+        self.assertEqual(poses.unmet, [])
+
     def test_keep_near_pad_set(self):                                   # R21 follow-up
         one = intra.place_block(self.b, u1_block(), [u1_loop()], [KeepNear("C3", "U1", "5", 2.0, SRC, ["5"])], None, [])
         self.assertEqual(one, self.poses)                                  # a one-pad set is the old single-pad rule

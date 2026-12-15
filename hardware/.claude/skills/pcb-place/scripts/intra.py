@@ -228,7 +228,9 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
         ready = [r for r in pending if all(k.to_ref in p.poses or k.to_ref in p.external for k in by_ref[r])]
         if not ready:
             break
-        ref = ready[0]
+        # tightest rule first (smallest max_mm), ties in member order: a feedback divider (3 mm) must not find the
+        # room round its pin taken by bulk caps with looser limits (laemp R7/R8, ruling R22)
+        ref = min(ready, key=lambda r: min(k.max_mm for k in by_ref[r]))
         rules = by_ref[ref]
         # per rule: [(target pad xy, its net)], one entry per target pad (a to_pads set counts its nearest pad)
         sets = [[(p.pad_xy(k.to_ref, n), n) for n in k.target_pads()] for k in rules]
@@ -243,7 +245,7 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
             for s in sets:
                 best = None
                 for t, tn in s:
-                    ds = [math.hypot(px + x - t[0], py + y - t[1]) for _n, net, px, py in pads if net == tn]
+                    ds = [math.hypot(px + x - t[0], py + y - t[1]) for _n, net, px, py in pads if tn and net == tn]
                     ds = ds or [math.hypot(px + x - t[0], py + y - t[1]) for _n, _net, px, py in pads]
                     best = min(ds) if best is None else min(best, min(ds))
                 total += best
@@ -268,7 +270,7 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                 if t is None:
                     continue
                 tnet = next(net for r, n, net, _x, _y in p.pads if (r, n) == (k.to_ref, num))
-                ds = [math.hypot(x - t[0], y - t[1]) for r, _n, net, x, y in p.pads if r == ref and net == tnet]
+                ds = [math.hypot(x - t[0], y - t[1]) for r, _n, net, x, y in p.pads if r == ref and tnet and net == tnet]
                 ds = ds or [math.hypot(x - t[0], y - t[1]) for r, _n, _net, x, y in p.pads if r == ref]
                 d = min(ds) if ds else float("inf")
                 if best is None or d < best[0]:

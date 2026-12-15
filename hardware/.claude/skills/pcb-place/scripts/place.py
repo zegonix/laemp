@@ -336,9 +336,10 @@ def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved,
           "|---|---|---|---|---|---|"]
     for k in c.keep_near:
         fp = next((f for f in g.rc.fps if f.GetReference() == k.ref), None)
-        try:                                     # a target pad set (to_pads) counts its nearest pad
-            ts = [g.pad(k.to_ref, n).GetPosition() for n in k.target_pads()]
-            d = min(math.hypot(_mm(p.GetPosition().x - t.x), _mm(p.GetPosition().y - t.y)) for p in fp.Pads() for t in ts)
+        try:                                     # as the gate: nearest pad of a to_pads set, from the part's pads on
+            ts = [g.pad(k.to_ref, n) for n in k.target_pads()]                  # the target pad's net
+            d = min(math.hypot(_mm(p.GetPosition().x - t.GetPosition().x), _mm(p.GetPosition().y - t.GetPosition().y))
+                    for t in ts for p in proximity.keep_near_pads(list(fp.Pads()), t.GetNetname()))
         except (KeyError, ValueError, AttributeError):
             L.append("| %s | %s | - | %g | NO | target or pads missing |" % (k.ref, k.target_label(), k.max_mm))
             continue
