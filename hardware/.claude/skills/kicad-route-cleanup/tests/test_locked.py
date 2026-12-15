@@ -114,5 +114,21 @@ class LockedCopperTests(unittest.TestCase):
             self.assertEqual(snapshot(b), before, name)
 
 
+class SwigRemoveHazardTests(unittest.TestCase):
+    def test_ctx_save_deletes_without_corrupting_swig_types(self):
+        """Ctx.save drops the recorded removals; BOARD.Remove + garbage collection would corrupt pcbnew's SWIG types
+        for the whole process (testing.swig_probe)."""
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        b = _board(Path(t.name))
+        for i in range(10):
+            testing.add_track(b, "A", [(10 + 3 * i, 30), (11 + 3 * i, 30)], 0.25)
+        out = b.with_name("out.kicad_pcb")
+        body = ("import rc_common\nctx = rc_common.Ctx(board_path)\nfor t in ctx.tracks():\n    ctx.remove(t)\n"
+                "ctx.save(%r)\nctx.save(%r)\nassert not list(pn.LoadBoard(%r).Tracks())\n" % (str(out), str(out), str(out)))
+        self.assertEqual(testing.swig_probe(b, body, [_paths._SKILLS / "kicad-route-cleanup" / "scripts",
+                                                      _paths._SKILLS / "_pcbkit"]), (2, 0, "BOARD"))
+
+
 if __name__ == "__main__":
     unittest.main()

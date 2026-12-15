@@ -73,7 +73,9 @@ def load_rules(board_path):
 
 class Ctx:
     """One loaded board. pcbnew's SWIG wrappers become unreliable after BOARD.Remove(), so the item list is
-    fetched once, removals are only recorded (self.dead) and applied in save()."""
+    fetched once, removals are only recorded (self.dead) and applied in save() with BOARD.Delete() (never Remove:
+    a garbage-collected Remove()d wrapper corrupts pcbnew's SWIG types for the whole process). The deleted wrappers
+    stay in self.items but are dead (filtered by self.dead); never touch them."""
 
     def __init__(self, path):
         self.path = path
@@ -142,7 +144,8 @@ class Ctx:
 
     def save(self, out):
         for t in self.pending_remove:
-            self.b.Remove(t)
+            self.b.Delete(t)        # never Remove: a garbage-collected Remove()d wrapper corrupts pcbnew's SWIG types
+        self.pending_remove = []    # the deleted wrappers are dead; save() may run again
         self.b.Save(out)
 
     # ---- clearance ---------------------------------------------------------------------------
