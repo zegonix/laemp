@@ -72,6 +72,31 @@ class NeckTest(unittest.TestCase):
             self.assertLessEqual(rc_common.dist(pts[0], pts[1]), 1.5 + 1e-9)       # the stub: drawn at the neck width
             self.assertGreater(rc_common.dist(pts[0], pts[1]), 1.0)                 # it starts outside the disc
 
+    def test_neck_never_ends_on_a_pad_of_the_net(self):                  # laemp U2.4 -> D1.2
+        # R1.1 (net A, the start) with R3.1 (net A) touching it to the north; an obstacle with a notch to the north
+        # leaves free nodes only on those two pads within the neck length. A neck ending there is a thin pad-to-pad
+        # run to layout-gate, so grid_route must not return one.
+        with tempfile.TemporaryDirectory() as tmp:
+            b = _board(tmp)
+            testing.add_fp(b, "R3", "Resistor_SMD", "R_0603_1608Metric", (10.825, 24.025), nets={1: "A", 2: "N3"})
+            testing.add_fp(b, "R4", "Resistor_SMD", "R_0603_1608Metric", (10.825, 8.0), nets={1: "A", 2: "N4"})
+            ctx = rc_common.Ctx(str(b))
+            A, B = (10, 25), (10, 8)                                # north: the way out through the notch is shortest
+            ring = _pocket(10, 25)                                  # reuse the disc ...
+            notch = pcbnew.SHAPE_POLY_SET()
+            ol = pcbnew.SHAPE_LINE_CHAIN()
+            for x, y in ((9.7, 23.0), (10.3, 23.0), (10.3, 25.0), (9.7, 25.0)):
+                ol.Append(pcbnew.VECTOR2I(pcbnew.FromMM(x), pcbnew.FromMM(y)))
+            ol.SetClosed(True)
+            notch.AddOutline(ol)
+            ring.BooleanSubtract(notch)                             # ... opened to the north, over the two pads
+            pts = rc_common.grid_route(ctx, "A", "Default", pcbnew.F_Cu, A, B, 0.3, span=30.0, extra_obstacles=[ring],
+                                       neck_a=0.2)
+            pads = [p for p in ctx.pads if p.GetNetname() == "A"]
+            self.assertIsNotNone(pts)                               # it leaves another way (round the disc)
+            q = rc_common.V(*pts[1])
+            self.assertFalse(any(p.HitTest(q, 0) for p in pads), pts[:3])
+
     def test_without_a_neck_the_search_is_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             ctx = rc_common.Ctx(str(_board(tmp)))

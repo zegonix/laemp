@@ -364,8 +364,11 @@ def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads
 
     neck_a / neck_b (mm, optional): the pad at A / B is narrower than W, so the track may leave it as a neck: the stub
     from the pad centre to the first grid node is checked at that width and is at most neck_len long, the grid path is
-    still clear at W. With a neck the result is [A, first node, ..., last node, B] and its first / last segment is the
-    stub (it may have zero length); draw it at the neck width."""
+    still clear at W. Every free node within neck_len is a possible start (not only the nearest), and a neck must end
+    where layout-gate's width check sees a neck: off the net's pads and tracks, not over a track end of the net, and
+    (necks at both ends) with a W-wide body between them on which neither neck's joint lies. With a neck the result is
+    [A, first node, ..., last node, B] and its first / last segment is the stub; draw it at the neck width. Without
+    necks the search is the one it always was."""
     import heapq
     r = W / 2.0; own = ctx.class_clr(netclass)
     xs = [p[0] for p in (extent or [])] + [A[0], B[0]]; ys = [p[1] for p in (extent or [])] + [A[1], B[1]]
@@ -408,10 +411,26 @@ def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads
                                             any(seg_point_dist(a, c, (x, y)) < need for a, c in ctx.edge_segs)):
                 blocked[j * nx + i] = 1
 
+    own_pads = [p for p in ctx.pads if p.GetNetname() == net and p.IsOnLayer(layer)]
+    own_trk = [(P(t.GetStart()), P(t.GetEnd()), U(t.GetWidth())) for t in ctx.tracks()
+               if t.GetNetname() == net and t.GetLayer() == layer]
+    own_joints = [e for a, c, _w in own_trk for e in (a, c) if not any(p.HitTest(V(*e), 0) for p in own_pads)]
+
+    def neck_ok(P0, q, neck):
+        """A neck must end at a real joint with the W-wide body (what layout-gate's width check calls a neck): not on
+        a pad of the net (then it is a thin pad-to-pad run, laemp U2.4 -> D1.2), not on a track of the net, and its
+        body must not cover a track end of the net outside the pads (that end becomes a T on thin copper: a second
+        neck from the same pad over the first one's joint, laemp U5.2)."""
+        if any(p.HitTest(V(*q), 0) for p in own_pads):
+            return False
+        if any(seg_point_dist(a, c, q) < tw / 2.0 + 0.005 for a, c, tw in own_trk):
+            return False
+        return not any(seg_point_dist(P0, q, e) < neck / 2.0 + 0.005 for e in own_joints)
+
     def node_near(P0, neck=None):
         """[(stub length, i, j)]: without a neck the nearest free node whose stub is clear at W (one entry); with a
-        neck every free node within neck_len whose stub is clear at the neck width, nearest first (the nearest may
-        sit in a pocket the W-wide path cannot leave, e.g. between the pin rows of a SOT-23)."""
+        neck every free node within neck_len whose stub is clear at the neck width and passes neck_ok, nearest first
+        (the nearest may sit in a pocket the W-wide path cannot leave, e.g. between the pin rows of a SOT-23)."""
         ci, cj = int(round((P0[0] - x0) / grid)), int(round((P0[1] - y0) / grid))
         found = []
         rads = 12 if neck is None else max(12, int(neck_len / grid) + 1)
@@ -421,7 +440,7 @@ def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads
                     if max(abs(i - ci), abs(j - cj)) != rad or not (0 <= i < nx and 0 <= j < ny) or blocked[j * nx + i]:
                         continue
                     q = (x0 + i * grid, y0 + j * grid)
-                    if neck is not None and dist(P0, q) > neck_len + 1e-9:
+                    if neck is not None and (dist(P0, q) > neck_len + 1e-9 or not neck_ok(P0, q, neck)):
                         continue
                     if ctx.path_clear([P0, q], net, netclass, layer, W if neck is None else neck, step=0.05,
                                       skip_pads=skip_pads):
@@ -448,13 +467,25 @@ def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads
         heap.append((d0 + h(si, sj), d0, (si, sj, -1)))
     heapq.heapify(heap)
     limit = max(1.6 * span, span + 5.0) + 2.0 + (2 * neck_len if necked else 0.0)
+    both = neck_a is not None and neck_b is not None
+
+    def body_ok(st, gi, gj):
+        if st in starts:
+            return False
+        s = st
+        while s not in starts:
+            s = prev[s]
+        qa, qb = (x0 + s[0] * grid, y0 + s[1] * grid), (x0 + gi * grid, y0 + gj * grid)
+        return seg_point_dist(qb, B, qa) >= neck_b / 2.0 + 0.005 and seg_point_dist(A, qa, qb) >= neck_a / 2.0 + 0.005
     expanded = 0
     while heap:
         f_, gc, st = heapq.heappop(heap)
         i, j, d = st
         if gc > gs.get(st, 9e9) + 1e-9:
             continue
-        if (i, j) in goals and (necked or (i, j) == (ei, ej)):
+        # with necks at both ends the W-wide body between them must not be empty and neither neck's joint may lie on
+        # the other neck: else the two necks are one thin pad-to-pad run to layout-gate (laemp U1.2 -> U1.3)
+        if (i, j) in goals and (necked or (i, j) == (ei, ej)) and not (both and not body_ok(st, i, j)):
             path = []
             while True:
                 path.append((x0 + st[0] * grid, y0 + st[1] * grid))
