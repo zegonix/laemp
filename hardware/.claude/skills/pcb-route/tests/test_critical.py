@@ -112,6 +112,27 @@ class CriticalTests(unittest.TestCase):
         self.assertTrue(all(abs(pcbnew.ToMM(t.GetWidth()) - 0.6) < 1e-6 for t in gnd),
                         [pcbnew.ToMM(t.GetWidth()) for t in gnd])            # class width would be 0.5
 
+    def test_loop_ic_pins_keep_a_way_out(self):                        # ruling R27 (laemp CTRL_*, +15V walled in)
+        # the boost fixture's GND return wraps round U1 and, on HEAD, passed 0.8 mm outside the FB pin U1.3
+        import math
+        board, _ = testing.boost_fixture(self.tmp)
+        ctx = rc_common.Ctx(str(board))
+        critical.route_loops(ctx, _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()]))
+        u1 = next(f for f in ctx.fps if f.GetReference() == "U1")
+        fc, pad = rc_common.P(u1.GetPosition()), u1.FindPadByNumber("3")
+        pc = rc_common.P(pad.GetPosition())
+        d = (math.copysign(1, pc[0] - fc[0]), 0.0)                       # pin 3 leaves to the left
+        half = pcbnew.ToMM(pad.GetBoundingBox().GetWidth()) / 2.0
+        first = None
+        for k in range(1, 40):
+            q = rc_common.V(pc[0] + d[0] * 0.05 * k, pc[1])
+            if any(t.GetClass() == "PCB_TRACK" and t.GetNetname() != "FB" and t.IsOnLayer(pad.GetLayer())
+                   and t.HitTest(q, pcbnew.FromMM(0.2)) for t in ctx.b.Tracks()):
+                first = 0.05 * k
+                break
+        # (probed 0.2 mm ahead of the copper edge, so the copper itself starts 0.2 mm further out)
+        self.assertTrue(first is None or first >= half + critical.ESCAPE_MM - 0.2 - 1e-6, first)
+
     def test_ground_legs_come_after_the_switching_node(self):          # ruling R24 (laemp: GND walled off L2)
         ctx = rc_common.Ctx(str(self.board))
         self.compact_loop(ctx)
@@ -129,6 +150,14 @@ class CriticalTests(unittest.TestCase):
             log = critical.route_loops(ctx, _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()]))
         finally:
             netroute.route_leg, netroute.route_net = real_leg, real_net
+        # a loop the pin escapes pushed over its area is routed a second time without them (ruling R27): the order
+        # holds in every pass, so each pass is checked from its first leg
+        starts = [i for i, c in enumerate(calls) if c == ("leg", "VOUT")]
+        for s, e in zip(starts, starts[1:] + [len(calls)]):
+            part = calls[s:e]
+            node = part.index(("node", "SW"))
+            self.assertTrue(all(i > node for i, c in enumerate(part) if c == ("leg", "GND")), calls)
+        calls = calls[starts[-1]:]
         node = calls.index(("node", "SW"))
         self.assertTrue(any(c == ("leg", "GND") for c in calls), calls)
         self.assertTrue(all(i > node for i, c in enumerate(calls) if c == ("leg", "GND")), calls)
