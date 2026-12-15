@@ -111,6 +111,16 @@ class IntraTest(unittest.TestCase):
         self.assertGreater(d, 0.1)
         self.assertEqual(self.poses.unmet, [])
 
+    def test_keep_near_pad_set(self):                                   # R21 follow-up
+        one = intra.place_block(self.b, u1_block(), [u1_loop()], [KeepNear("C3", "U1", "5", 2.0, SRC, ["5"])], None, [])
+        self.assertEqual(one, self.poses)                                  # a one-pad set is the old single-pad rule
+        poses = intra.place_block(self.b, u1_block(), [u1_loop()], [KeepNear("C3", "U1", "5", 0.1, SRC, ["5", "4"])],
+                                  None, [])
+        self.assertEqual(len(poses.unmet), 1)
+        ref, to_ref, pad, d, mx = poses.unmet[0]
+        self.assertEqual((ref, to_ref, mx), ("C3", "U1", 0.1))
+        self.assertIn(pad, ("5", "4"))                                     # the nearest pad of the set is named
+
     def test_loop_area_counts_both_lobes_of_a_figure_eight(self):        # final review I1
         eight = [(0, 0), (2, 2), (2, 0), (0, 2)]                           # two 1 mm2 triangles, signed sum 0
         self.assertAlmostEqual(abs(testing.shoelace(eight)), 0.0, places=6)

@@ -27,7 +27,8 @@ class PlacementError(Exception):
 
 
 class Poses(dict):
-    """{ref: (x, y, rotation)} plus `unmet`: [(ref, to_ref, to_pad, distance mm, max mm)] for keep-near rules the
+    """{ref: (x, y, rotation)} plus `unmet`: [(ref, to_ref, pad, distance mm, max mm)] (pad: the nearest of the
+    rule's target pads) for keep-near rules the
     best pose found could not meet (the part is placed anyway; the placement gate fails on it), and `widened`:
     {ref: search radius mm} for parts that only fitted beyond SEARCH_MM."""
 
@@ -229,21 +230,26 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
             break
         ref = ready[0]
         rules = by_ref[ref]
-        targets = [p.pad_xy(k.to_ref, k.to_pad) for k in rules]
-        if any(t is None for t in targets):
-            bad = [k.to_ref + "." + k.to_pad for k, t in zip(rules, targets) if t is None]
+        # per rule: [(target pad xy, its net)], one entry per target pad (a to_pads set counts its nearest pad)
+        sets = [[(p.pad_xy(k.to_ref, n), n) for n in k.target_pads()] for k in rules]
+        bad = [k.to_ref + "." + n for k, s in zip(rules, sets) for t, n in s if t is None]
+        if bad:
             raise ValueError("keep-near target pad not found: %s" % ", ".join(bad))
-        tnets = [next(net for r, n, net, _x, _y in p.pads if (r, n) == (k.to_ref, str(k.to_pad))) for k in rules]
+        sets = [[(t, next(net for r, nn, net, _x, _y in p.pads if (r, nn) == (k.to_ref, n))) for t, n in s]
+                for k, s in zip(rules, sets)]
 
-        def cost(pads, x, y, targets=targets, tnets=tnets):
+        def cost(pads, x, y, sets=sets):
             total = 0.0
-            for t, tn in zip(targets, tnets):
-                ds = [math.hypot(px + x - t[0], py + y - t[1]) for _n, net, px, py in pads if net == tn]
-                ds = ds or [math.hypot(px + x - t[0], py + y - t[1]) for _n, _net, px, py in pads]
-                total += min(ds)
+            for s in sets:
+                best = None
+                for t, tn in s:
+                    ds = [math.hypot(px + x - t[0], py + y - t[1]) for _n, net, px, py in pads if net == tn]
+                    ds = ds or [math.hypot(px + x - t[0], py + y - t[1]) for _n, _net, px, py in pads]
+                    best = min(ds) if best is None else min(best, min(ds))
+                total += best
             return total
 
-        p.put(ref, targets[0], cost)
+        p.put(ref, sets[0][0][0], cost)
         pending.remove(ref)
 
     # 4. everything else: minimise connection length
@@ -256,15 +262,19 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
     unmet = []
     for ref, rules in by_ref.items():
         for k in rules:
-            t = p.pad_xy(k.to_ref, k.to_pad)
-            if t is None:
-                continue
-            tnet = next(net for r, n, net, _x, _y in p.pads if (r, n) == (k.to_ref, str(k.to_pad)))
-            ds = [math.hypot(x - t[0], y - t[1]) for r, _n, net, x, y in p.pads if r == ref and net == tnet]
-            ds = ds or [math.hypot(x - t[0], y - t[1]) for r, _n, _net, x, y in p.pads if r == ref]
-            d = min(ds) if ds else float("inf")
-            if d > k.max_mm + 1e-9:
-                unmet.append((ref, k.to_ref, str(k.to_pad), d, k.max_mm))
+            best = None                                  # (distance, target pad) to the nearest target pad
+            for num in k.target_pads():
+                t = p.pad_xy(k.to_ref, num)
+                if t is None:
+                    continue
+                tnet = next(net for r, n, net, _x, _y in p.pads if (r, n) == (k.to_ref, num))
+                ds = [math.hypot(x - t[0], y - t[1]) for r, _n, net, x, y in p.pads if r == ref and net == tnet]
+                ds = ds or [math.hypot(x - t[0], y - t[1]) for r, _n, _net, x, y in p.pads if r == ref]
+                d = min(ds) if ds else float("inf")
+                if best is None or d < best[0]:
+                    best = (d, num)
+            if best is not None and best[0] > k.max_mm + 1e-9:
+                unmet.append((ref, k.to_ref, best[1], best[0], k.max_mm))
     return Poses(p.poses, unmet=unmet, widened=p.widened)
 
 

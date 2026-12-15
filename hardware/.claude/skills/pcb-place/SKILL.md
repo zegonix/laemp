@@ -62,7 +62,8 @@ the rule.
 
 - **Inside a block** (`intra.py`): anchor first, then the parts of each switching loop in loop order (minimising the
   pad-centre polygon area, a figure-eight counted as the sum of its lobes, the same measure as the gate), then
-  keep-near parts (decoupling, feedback), then the rest by shortest connection length. Each part is searched on a
+  keep-near parts (decoupling, feedback; a rule with a `to_pads` set, e.g. all VIN pads, is optimised to the nearest
+  of them and "keep-near unmet" names that pad), then the rest by shortest connection length. Each part is searched on a
   0.25 mm grid within 8 mm of where it belongs; only if nothing fits there is the search widened to 12 mm, then
   16 mm (`placement.md` lists such parts under "Placed beyond the 8 mm search"; exit 4 when even 16 mm has no room).
   Rotations 0/90/180/270, courtyards never overlap, 1.0 mm block margin. Members of a pinned block stay inside the outline

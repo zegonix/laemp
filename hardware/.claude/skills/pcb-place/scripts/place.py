@@ -336,11 +336,11 @@ def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved,
           "|---|---|---|---|---|---|"]
     for k in c.keep_near:
         fp = next((f for f in g.rc.fps if f.GetReference() == k.ref), None)
-        try:
-            t = g.pad(k.to_ref, k.to_pad).GetPosition()
-            d = min(math.hypot(_mm(p.GetPosition().x - t.x), _mm(p.GetPosition().y - t.y)) for p in fp.Pads())
+        try:                                     # a target pad set (to_pads) counts its nearest pad
+            ts = [g.pad(k.to_ref, n).GetPosition() for n in k.target_pads()]
+            d = min(math.hypot(_mm(p.GetPosition().x - t.x), _mm(p.GetPosition().y - t.y)) for p in fp.Pads() for t in ts)
         except (KeyError, ValueError, AttributeError):
-            L.append("| %s | %s.%s | - | %g | NO | target or pads missing |" % (k.ref, k.to_ref, k.to_pad, k.max_mm))
+            L.append("| %s | %s | - | %g | NO | target or pads missing |" % (k.ref, k.target_label(), k.max_mm))
             continue
         if id(k) in enforced:
             note = ""
@@ -350,8 +350,8 @@ def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved,
             note = "cross-block, checked by gate"
         else:
             note = "not enforced by the placer (target locked), checked by gate"
-        L.append("| %s | %s.%s | %.2f | %g | %s | %s |" % (k.ref, k.to_ref, k.to_pad, d, k.max_mm,
-                                                           "yes" if d <= k.max_mm else "NO", note))
+        L.append("| %s | %s | %.2f | %g | %s | %s |" % (k.ref, k.target_label(), d, k.max_mm,
+                                                        "yes" if d <= k.max_mm else "NO", note))
     if not c.keep_near:
         L.append("| (none) | | | | | |")
     L.append("")
