@@ -11,6 +11,7 @@ class RouteLog:
     routed: List[str] = field(default_factory=list)
     failed: List[Tuple[str, str]] = field(default_factory=list)
     skipped: List[Tuple[str, str]] = field(default_factory=list)     # candidates deliberately not routed, with reason
+    notes: List[str] = field(default_factory=list)                   # routed, but with something the user should know
 
     def ok(self, net):
         if net not in self.routed:
@@ -24,8 +25,9 @@ class RouteLog:
             self.ok(n)
         self.failed.extend(other.failed)
         self.skipped.extend(other.skipped)
+        self.notes.extend(other.notes)
         return self
 
     def to_dict(self):
         return {"routed": list(self.routed), "failed": [[n, r] for n, r in self.failed],
-                "skipped": [[n, r] for n, r in self.skipped]}
+                "skipped": [[n, r] for n, r in self.skipped], "notes": list(self.notes)}

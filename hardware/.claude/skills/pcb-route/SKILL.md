@@ -23,11 +23,18 @@ folder: giving pcb-place's work folder (the one holding `proj/<board>`) would co
 is `PCBKIT_FREEROUTING` or `%USERPROFILE%\tools\freerouting\freerouting-cli.exe`. A run takes a few minutes; start
 it in the background.
 
-Stages, in order: `critical.py` (loop legs, shortest first, ground return at the loop width, then the rest of each
-switching node such as the inductor pad; locked) -> `pours.py` (zones + refill; zone minimum width = the board's
-minimum track width) -> `power.py` (nets with a rule, poured nets skipped) -> `signals.py` (feedback and sensitive
-nets, keep-apart obstacles) -> `vias.py` (thermal vias, GND stitching) -> `freeroute.py` (Freerouting, best of up to
-three runs, then post-clean) -> `run_cleanup.py` -> refill -> layout-gate stage `routed`. Every script-routed leg
+Stages, in order: `critical.py` (loop legs shortest first, then the rest of each switching node such as the
+inductor pad, then the ground return legs at the loop width, falling back to the ground net's own width; locked)
+-> `pours.py` (zones + refill; zone minimum width = the board's minimum track width) -> `power.py` (nets with a
+rule, poured nets skipped) -> `signals.py` (feedback and sensitive nets, shortest first, keep-apart obstacles; a
+net it cannot finish has its partial legs removed and is left whole to Freerouting) -> `vias.py` (thermal vias, GND
+stitching) -> `freeroute.py` (Freerouting, best of up to three runs, then post-clean) -> `run_cleanup.py` ->
+refill -> layout-gate stage `routed`. The script stages route each leg on one layer and make no vias: a wide track
+leaves a fine-pitch pad through a neck (at most 1.2 mm, as narrow as needed down to the board's minimum track width,
+which the gate's width check allows), long legs search on a coarser grid, and a net whose pads only meet through a
+via (an LED on top, its driver on the bottom) is listed as `skipped: left to Freerouting` with the leg named; the
+script stages never place a via of their own. A leg that fails because a pad lies inside a no-tracks rule area
+(e.g. a module's RF keepout) names the pad and the area: that is a placement problem. Every script-routed leg
 obeys the layer rules: no `no_tracks` layer, no layer that forbids the net's class, only the net rule's
 `layers_allowed`; Freerouting gets the same restrictions as DSN classes. Plane layers are exactly the `no_tracks`
 layers (a GND fill on a signal layer is not a plane). Earlier stages lock their copper, so Freerouting and
@@ -65,6 +72,10 @@ post-clean leave it alone. Details of the Freerouting handling: `references/free
 ## Gotchas
 
 - Open the routed board from `DIR/proj/`, not a loose copy: without its `.kicad_pro` every net looks like Default.
+- Freerouting (2.6) does not stop at `--passes` when it stagnates with connections it cannot make: it starts its
+  own fallback strategies, each a full new run, and then the run hits the timeout and nothing is imported. On a
+  timeout, check route.md for pads inside keepouts and failed critical legs first; those connections cannot be made
+  and keep Freerouting busy. Do not just raise `--freerouting-timeout`.
 - Freerouting adds tracks to pour nets and leaves dangling stubs; `post_clean` removes them. A pour net listed
   under `restored_nets` needs a via or a wider pour so the zone alone can carry it.
 - Power nets with unknown current (`current_a: null`) are routed at the net-class width and listed as TBD in the

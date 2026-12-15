@@ -1,6 +1,7 @@
 """Shared routing helpers for critical.py, power.py and signals.py: net class lookup, connectivity of a net's pads,
 single-leg routing on one layer and minimum-spanning-tree routing of a net. Vias are not made here (Task 11):
-a leg whose pads share no allowed copper layer is reported as "needs via"."""
+a leg whose pads share no allowed copper layer is reported as "needs via", and a net that only such legs keep open
+is left to Freerouting (log.skipped) rather than failed (ruling R24)."""
 import math
 import sys
 
@@ -8,7 +9,7 @@ sys.dont_write_bytecode = True
 
 import gatectx  # noqa: E402
 import pcbnew as pn  # noqa: E402
-from rc_common import MM, P, V, dist, grid_route  # noqa: E402
+from rc_common import GRID_CELLS_MAX, MM, P, U, V, dist, grid_cells, grid_route, pad_min_dim  # noqa: E402
 
 
 # ---- net classes (LoadBoard under -I does not apply project net classes; GateCtx reads the .kicad_pro) -----------
@@ -152,27 +153,90 @@ def _hits(pts, obstacles, r, step=0.1):
 
 
 # ---- routing -------------------------------------------------------------------------------------------------------
-def add_polyline(ctx, pad, layer, pts, width):
-    for a, b in zip(pts, pts[1:]):
-        t = ctx.add_track(pad, layer, a, b, width)
+NECK_MM = 1.2                 # longest neck at a fine-pitch pad (layout-gate's width check allows up to 1.2 mm)
+GRIDS_MM = (0.1, 0.2, 0.4)    # search grids, finest that fits grid_route's cell limit (long legs need a coarser one)
+NEEDS_VIA = "needs via"
+
+
+def add_polyline(ctx, pad, layer, pts, width, widths=None):
+    """Locked tracks along pts at `width`, or at widths[i] per segment; zero-length segments are skipped."""
+    for i, (a, b) in enumerate(zip(pts, pts[1:])):
+        if dist(a, b) < 1e-6:
+            continue
+        t = ctx.add_track(pad, layer, a, b, widths[i] if widths else width)
         t.SetLocked(True)
 
 
-def route_leg(ctx, net, pa, pb, allowed, width, obstacles=None):
-    """Route pad pa to pad pb on the first layer that works. Returns (True, '') or (False, reason)."""
+NECK_STEPS = (1.0, 0.75, 0.5)  # neck widths tried, as fractions of the pad's smaller dimension
+
+
+def neck_width(pad, layer, width, step=1.0, floor=0.0):
+    """Width of the neck a `width` track uses to leave `pad`: step x the pad's smaller dimension, not below floor (the
+    board's minimum track width); None when the pad is not narrower than the track (no neck there). A neck as wide as
+    the pad may still be too wide between fine-pitch neighbours, hence the smaller steps."""
+    pmin = pad_min_dim(pad, layer)
+    return max(floor, round(pmin * step, 3)) if pmin < width - 1e-6 else None
+
+
+def min_track_mm(ctx):
+    """The board's minimum track width (design rules), at least 0.1 mm."""
+    return max(0.1, U(ctx.b.GetDesignSettings().m_TrackMinWidth))
+
+
+def leg_grid(A, B, span):
+    """Finest grid of GRIDS_MM whose search window fits grid_route's cell limit."""
+    return next((g for g in GRIDS_MM if grid_cells(A, B, span, g) <= GRID_CELLS_MAX), GRIDS_MM[-1])
+
+
+def route_leg(ctx, net, pa, pb, allowed, width, obstacles=None, min_width=None):
+    """Route pad pa to pad pb on the first layer that works. Returns (True, '') or (False, reason).
+    Per layer it tries the track at `width`; then, where a pad is narrower than the track (fine pitch), the same
+    width with a neck of the pad's width at that pad (at most NECK_MM long); then, if min_width (the net's own
+    requirement) is below width, the same two at min_width. Long legs use a coarser search grid (leg_grid)."""
     layers = leg_layers(pa, pb, allowed)
     if not layers:
-        return False, "needs via (pads %s.%s and %s.%s share no allowed layer)" % (
-            pa.GetParentFootprint().GetReference(), pa.GetNumber(),
+        return False, "%s (pads %s.%s and %s.%s share no allowed layer)" % (
+            NEEDS_VIA, pa.GetParentFootprint().GetReference(), pa.GetNumber(),
             pb.GetParentFootprint().GetReference(), pb.GetNumber())
     A, B = P(pa.GetPosition()), P(pb.GetPosition())
     cls = netclass_of(ctx, net)
+    span = dist(A, B)
+    grid = leg_grid(A, B, span)
+    widths = [width] + ([min_width] if min_width and min_width < width - 1e-6 else [])
+    floor = min_track_mm(ctx)
     for layer in layers:
-        pts = grid_route(ctx, net, cls, layer, A, B, width, span=dist(A, B), extra_obstacles=obstacles)
-        if pts and not _hits(pts, obstacles, width / 2.0):
-            add_polyline(ctx, pa, layer, pts, width)
-            return True, ""
-    return False, "no route on %s" % ", ".join(ctx.b.GetLayerName(l) for l in layers)
+        for w in widths:
+            tries, seen = [(None, None)], set()
+            for step in NECK_STEPS:
+                n = (neck_width(pa, layer, w, step, floor), neck_width(pb, layer, w, step, floor))
+                if n != (None, None) and n not in seen:
+                    seen.add(n)
+                    tries.append(n)
+            for na, nb in tries:
+                necked = (na, nb) != (None, None)
+                pts = grid_route(ctx, net, cls, layer, A, B, w, grid=grid, span=span, extra_obstacles=obstacles,
+                                 **({"neck_a": na, "neck_b": nb, "neck_len": NECK_MM} if necked else {}))
+                if not pts or _hits(pts[1:-1] if necked else pts, obstacles, w / 2.0):
+                    continue
+                seg_w = None
+                if necked:
+                    seg_w = [w] * (len(pts) - 1)
+                    seg_w[0], seg_w[-1] = na or w, nb or w
+                add_polyline(ctx, pa, layer, pts, w, seg_w)
+                return True, ""
+    why = "no route on %s" % ", ".join(ctx.b.GetLayerName(l) for l in layers)
+    trapped = ["%s.%s inside rule area '%s' (no tracks on %s)" % (
+        p.GetParentFootprint().GetReference(), p.GetNumber(), z.GetZoneName(), ctx.b.GetLayerName(l))
+        for p in (pa, pb) for l in layers for z in [keepout_at(ctx, p, l)] if z is not None]
+    return False, why + ("; pad %s" % "; pad ".join(dict.fromkeys(trapped)) if trapped else "")
+
+
+def keepout_at(ctx, pad, layer):
+    """The no-tracks rule area (board or footprint level) that holds the pad's centre on `layer`, or None. A track
+    cannot reach such a pad on that layer: the placement put it there."""
+    q = pad.GetPosition()
+    return next((z for z in ctx.rules if z.GetDoNotAllowTracks() and z.IsOnLayer(layer) and z.Outline().Contains(q)),
+                None)
 
 
 def route_net(ctx, net, allowed, width, log, obstacles=None, max_tries=6):
@@ -186,7 +250,7 @@ def route_net(ctx, net, allowed, width, log, obstacles=None, max_tries=6):
     if len({uf.find(i) for i in range(len(pads))}) == 1:
         log.ok(net)
         return
-    first_fail = None
+    first_fail, other_fail = None, None
     while True:                                    # the tree is the component holding pad 0
         out = {uf.find(i) for i in range(len(pads))} - {uf.find(0)}
         if not out:
@@ -206,9 +270,14 @@ def route_net(ctx, net, allowed, width, log, obstacles=None, max_tries=6):
                 done = True
                 break
             first_fail = first_fail or why
+            if not why.startswith(NEEDS_VIA):
+                other_fail = other_fail or why
         if not done:                               # nothing reachable from the tree: stop
             break
     if len({uf.find(k) for k in range(len(pads))}) == 1:
         log.ok(net)
+    elif first_fail and other_fail is None:
+        # only gaps between pads on different sides are left: the script stages make no vias, Freerouting does
+        log.skipped.append((net, "left to Freerouting: %s; a via is needed" % first_fail))
     else:
-        log.fail(net, first_fail or "no route")
+        log.fail(net, other_fail or first_fail or "no route")

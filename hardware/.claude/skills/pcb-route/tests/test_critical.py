@@ -112,6 +112,31 @@ class CriticalTests(unittest.TestCase):
         self.assertTrue(all(abs(pcbnew.ToMM(t.GetWidth()) - 0.6) < 1e-6 for t in gnd),
                         [pcbnew.ToMM(t.GetWidth()) for t in gnd])            # class width would be 0.5
 
+    def test_ground_legs_come_after_the_switching_node(self):          # ruling R24 (laemp: GND walled off L2)
+        ctx = rc_common.Ctx(str(self.board))
+        self.compact_loop(ctx)
+        calls, real_leg, real_net = [], netroute.route_leg, netroute.route_net
+
+        def leg(ctx_, net, *a, **k):
+            calls.append(("leg", net))
+            return real_leg(ctx_, net, *a, **k)
+
+        def whole(ctx_, net, *a, **k):
+            calls.append(("node", net))
+            return real_net(ctx_, net, *a, **k)
+        netroute.route_leg, netroute.route_net = leg, whole
+        try:
+            log = critical.route_loops(ctx, _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()]))
+        finally:
+            netroute.route_leg, netroute.route_net = real_leg, real_net
+        node = calls.index(("node", "SW"))
+        self.assertTrue(any(c == ("leg", "GND") for c in calls), calls)
+        self.assertTrue(all(i > node for i, c in enumerate(calls) if c == ("leg", "GND")), calls)
+        # the other legs come first (route_net's own legs of SW follow the node call)
+        self.assertTrue(all(i < node for i, c in enumerate(calls) if c[0] == "leg" and c[1] not in ("GND", "SW")), calls)
+        self.assertEqual(calls[0][0], "leg")
+        self.assertEqual(log.failed, [])
+
     def test_unroutable_leg_is_logged_not_raised(self):
         # wall of foreign copper round U1.1 (SW) on the front layer
         testing.add_track(self.board, "FB", [(18, 21), (26, 21), (26, 29), (18, 29), (18, 21)], 0.5)

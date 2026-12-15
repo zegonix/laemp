@@ -156,7 +156,7 @@ def _log_md(title, log, notes=()):
     L.append("- routed: %s" % (", ".join(log.routed) if log.routed else "none"))
     L += ["- failed: %s: %s" % (n, r) for n, r in log.failed] or ["- failed: none"]
     L += ["- skipped: %s: %s" % (n, r) for n, r in log.skipped]
-    L += ["- note: %s" % n for n in notes]
+    L += ["- note: %s" % n for n in list(log.notes) + list(notes)]
     return L + [""]
 
 

@@ -96,8 +96,11 @@ class PowerTests(unittest.TestCase):
         ctx = rc_common.Ctx(str(board))
         c = _fx.cons(nets=[_fx.NetRule("VOUT", 0.5, 0.5, ["In1.Cu"], False, _fx.SRC)])
         log = power.route_power(ctx, c, skip_nets=set())
-        self.assertEqual([n for n, _ in log.failed], ["VOUT"])
-        self.assertIn("needs via", log.failed[0][1])
+        # the script stages make no vias: such a net is left to Freerouting with the reason (ruling R24), not failed
+        self.assertEqual(log.failed, [])
+        self.assertEqual([n for n, _ in log.skipped], ["VOUT"])
+        self.assertIn("left to Freerouting", log.skipped[0][1])
+        self.assertIn("needs via", log.skipped[0][1])
 
     def _tht_pair(self):
         board = testing.make_board(self.tmp, (30.0, 20.0), 4, {"Power": {"track_width": 0.5, "nets": ["VIN"]}})
@@ -126,6 +129,147 @@ class PowerTests(unittest.TestCase):
         log = power.route_power(ctx, c, skip_nets=set())
         self.assertEqual(log.failed, [])
         self.assertNotIn("F.Cu", {t.GetLayerName() for t in _fx.tracks_of(ctx, "VIN")})
+
+    # ---- ruling R24: what made stages 1, 3 and 4 fail on laemp ----------------------------------------------------
+    def _pads(self, ctx, *refnums):
+        return [next(f for f in ctx.fps if f.GetReference() == r).FindPadByNumber(n) for r, n in refnums]
+
+    def test_wide_track_necks_down_at_a_fine_pitch_pad(self):
+        board = testing.make_board(self.tmp, (30.0, 20.0), 2, {"Power": {"track_width": 0.8, "nets": ["SW"]}})
+        qfn = ("Package_DFN_QFN", "QFN-16-1EP_3x3mm_P0.5mm_EP1.7x1.7mm")
+        testing.add_fp(board, "U1", *qfn, (10, 10), nets={"1": "SW", "2": "X2", "16": "X16", "17": "GND"})
+        testing.add_fp(board, "R1", *R06, (4, 9.25), nets={"2": "SW"})
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        u1, r1 = self._pads(ctx, ("U1", "1"), ("R1", "2"))
+        pmin = rc_common.pad_min_dim(u1, pcbnew.F_Cu)
+        self.assertLess(pmin, 0.8)                             # a 0.8 mm track cannot leave the 0.5 mm pitch pad
+        ok, why = netroute.route_leg(ctx, "SW", u1, r1, [pcbnew.F_Cu], 0.8)
+        self.assertTrue(ok, why)
+        sw = _fx.tracks_of(ctx, "SW")
+        ws = sorted(round(pcbnew.ToMM(t.GetWidth()), 3) for t in sw)
+        self.assertEqual(ws[-1], 0.8)                          # the body keeps the full width
+        necks = [t for t in sw if pcbnew.ToMM(t.GetWidth()) < 0.8 - 1e-6]
+        self.assertTrue(necks)
+        for t in necks:                                        # only short necks at the fine-pitch pad, at its width
+            self.assertAlmostEqual(pcbnew.ToMM(t.GetWidth()), pmin, places=3)
+            self.assertLessEqual(pcbnew.ToMM(t.GetLength()), netroute.NECK_MM + 1e-6)
+            self.assertTrue(u1.HitTest(t.GetStart(), 0) or u1.HitTest(t.GetEnd(), 0))
+        self.assertTrue(_connected(ctx, "SW"))
+
+    def test_neck_narrower_than_the_pad_when_the_pad_width_does_not_fit(self):     # laemp U2.4 -> D1.2 (WSON-6)
+        board = testing.make_board(self.tmp, (30.0, 20.0), 2, {"Power": {"track_width": 0.8, "nets": ["SW"]}})
+        son = ("Package_SON", "WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm")
+        testing.add_fp(board, "U1", *son, (10, 10), nets={"1": "X1", "2": "X2", "3": "GND", "4": "SW", "5": "X5",
+                                                          "6": "X6", "7": "GND"})
+        testing.add_fp(board, "D1", "Diode_SMD", "D_SOD-123F", (13.2, 9.25), nets={"1": "Y", "2": "SW"})
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        u1, d1 = self._pads(ctx, ("U1", "4"), ("D1", "2"))
+        A, B = rc_common.P(u1.GetPosition()), rc_common.P(d1.GetPosition())
+        pmin = rc_common.pad_min_dim(u1, pcbnew.F_Cu)
+        self.assertIsNone(rc_common.grid_route(ctx, "SW", "Power", pcbnew.F_Cu, A, B, 0.8, span=rc_common.dist(A, B),
+                                               neck_a=pmin))          # a neck as wide as the pad hits the neighbours
+        ok, why = netroute.route_leg(ctx, "SW", u1, d1, [pcbnew.F_Cu], 0.8)
+        self.assertTrue(ok, why)
+        sw = _fx.tracks_of(ctx, "SW")
+        self.assertIn(0.8, {round(pcbnew.ToMM(t.GetWidth()), 3) for t in sw})
+        neck = [t for t in sw if pcbnew.ToMM(t.GetWidth()) < 0.8 - 1e-6]
+        self.assertTrue(neck and all(pcbnew.ToMM(t.GetWidth()) < pmin and pcbnew.ToMM(t.GetLength()) <= 1.2 + 1e-6
+                                     for t in neck))
+
+    def test_neck_leaves_a_middle_pin_away_from_the_pocket(self):     # laemp U5.2 (SOT-23-6 middle pin) -> L1.1
+        # the laemp U5 neighbourhood (bottom side), moved by (-100, -95); L1 stands in for the custom NPI105C inductor
+        board = testing.make_board(self.tmp, (30.0, 22.0), 2, {"Power": {"track_width": 0.8, "nets": ["SW"]}})
+        for ref, lib, name, pos, rot, nets in (
+                ("R1", "Resistor_SMD", "R_0603_1608Metric", (9.5, 7.25), 0, {"1": "P5", "2": "FB"}),
+                ("C3", "Capacitor_SMD", "C_0603_1608Metric", (9.5, 5.5), 180, {"1": "FB", "2": "P5"}),
+                ("R2", "Resistor_SMD", "R_0603_1608Metric", (12.0, 4.75), 90, {"1": "FB", "2": "GND"}),
+                ("C23", "Capacitor_SMD", "C_1210_3225Metric", (8.75, 9.75), 180, {"1": "V24", "2": "GND"}),
+                ("U5", "Package_TO_SOT_SMD", "SOT-23-6", (13.0, 8.5), 90,
+                 {"1": "GND", "2": "SW", "3": "V24", "4": "FB", "5": "EN", "6": "BOOT"}),
+                ("C2", "Capacitor_SMD", "C_0805_2012Metric", (16.0, 8.5), -90, {"1": "BOOT", "2": "SW"}),
+                ("L1", "Resistor_SMD", "R_2512_6332Metric", (10.9, 16.5), 180, {"1": "SW", "2": "P5"})):
+            testing.add_fp(board, ref, lib, name, pos, -rot, "B", nets)      # add_fp flips after rotating
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        u5, l1 = self._pads(ctx, ("U5", "2"), ("L1", "1"))
+        self.assertAlmostEqual(rc_common.P(u5.GetPosition())[1], 9.64, places=1)   # pins 1-3 face the inductor
+        ok, why = netroute.route_leg(ctx, "SW", u5, l1, [pcbnew.B_Cu], 0.8)
+        self.assertTrue(ok, why)
+        uf = netroute.components(ctx, "SW", [u5, l1])
+        self.assertEqual(uf.find(0), uf.find(1))
+        self.assertIn(0.8, {round(pcbnew.ToMM(t.GetWidth()), 3) for t in _fx.tracks_of(ctx, "SW")})
+
+    def test_leg_falls_back_to_the_net_own_width(self):
+        board = testing.make_board(self.tmp, (30.0, 20.0), 2, None)
+        testing.add_fp(board, "R1", *R06, (6, 10), nets={"2": "A"})
+        testing.add_fp(board, "R2", *R06, (20, 10), nets={"1": "A", "2": "Y"})
+        # foreign wall round R2 with a 1.0 mm gap (0.8 mm clear between the 0.2 mm wall tracks) on the left side
+        testing.add_track(board, "X", [(17, 10.5), (17, 13), (23, 13), (23, 7), (17, 7), (17, 9.5)], 0.2)
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        r1, r2 = self._pads(ctx, ("R1", "2"), ("R2", "1"))
+        ok, why = netroute.route_leg(ctx, "A", r1, r2, [pcbnew.F_Cu], 0.8)
+        self.assertFalse(ok)                                   # 0.8 + 2 x 0.2 clearance does not fit the gap
+        ok, why = netroute.route_leg(ctx, "A", r1, r2, [pcbnew.F_Cu], 0.8, min_width=0.2)
+        self.assertTrue(ok, why)
+        self.assertEqual({round(pcbnew.ToMM(t.GetWidth()), 3) for t in _fx.tracks_of(ctx, "A")}, {0.2})
+
+    def test_long_leg_uses_a_coarser_grid(self):
+        board = testing.make_board(self.tmp, (100.0, 30.0), 2, None)
+        testing.add_fp(board, "R1", *R06, (10, 15), nets={"2": "A"})
+        testing.add_fp(board, "R2", *R06, (85, 15), nets={"1": "A"})
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        r1, r2 = self._pads(ctx, ("R1", "2"), ("R2", "1"))
+        A, B = rc_common.P(r1.GetPosition()), rc_common.P(r2.GetPosition())
+        self.assertGreater(rc_common.grid_cells(A, B, rc_common.dist(A, B)), rc_common.GRID_CELLS_MAX)  # 0.1 mm: too big
+        ok, why = netroute.route_leg(ctx, "A", r1, r2, [pcbnew.F_Cu], 0.2)
+        self.assertTrue(ok, why)
+        self.assertTrue(_connected(ctx, "A"))
+
+    def test_pad_inside_a_footprint_keepout_is_named(self):              # laemp C3 / R2 / C10 / TP1 in A1's RF keepout
+        board = testing.make_board(self.tmp, (30.0, 20.0), 2, None)
+        testing.add_fp(board, "R1", *R06, (6, 10), nets={"2": "A"})
+        testing.add_fp(board, "R2", *R06, (20, 10), nets={"1": "A", "2": "Y"})
+
+        def go(b):
+            r2 = next(f for f in b.GetFootprints() if f.GetReference() == "R2")
+            z = pcbnew.ZONE(r2)
+            ls = pcbnew.LSET()
+            ls.AddLayer(pcbnew.F_Cu)
+            z.SetLayerSet(ls)
+            ol = pcbnew.SHAPE_LINE_CHAIN()
+            for x, y in ((17, 7), (23, 7), (23, 13), (17, 13)):
+                ol.Append(testing._vec(x, y))
+            ol.SetClosed(True)
+            z.Outline().AddOutline(ol)
+            z.SetIsRuleArea(True)
+            z.SetDoNotAllowTracks(True)
+            z.SetZoneName("RF Copper Keep Out")
+            r2.Add(z)
+        testing._edit(board, go)
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        r1, r2 = self._pads(ctx, ("R1", "2"), ("R2", "1"))
+        ok, why = netroute.route_leg(ctx, "A", r1, r2, [pcbnew.F_Cu], 0.2)
+        self.assertFalse(ok)
+        self.assertIn("pad R2.1 inside rule area 'RF Copper Keep Out' (no tracks on F.Cu)", why)
+
+    def test_pads_on_both_sides_are_left_to_freerouting(self):          # laemp LED nets: LEDs on F, drivers on B
+        board, _ = testing.boost_fixture(self.tmp)
+        ctx = rc_common.Ctx(str(board))
+        for f in ctx.fps:
+            if f.GetReference() == "U2":
+                f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_TOP_BOTTOM)
+        c = _fx.cons(nets=[_fx.NetRule("VOUT", 0.5, 0.5, None, False, _fx.SRC)])
+        log = power.route_power(ctx, c, skip_nets=set())
+        self.assertEqual(log.failed, [])
+        self.assertEqual([n for n, _ in log.skipped], ["VOUT"])
+        self.assertIn("left to Freerouting", log.skipped[0][1])
+        self.assertTrue(_fx.tracks_of(ctx, "VOUT"))             # the front-side pads are still joined
+        self.assertFalse(any(t.GetLayer() == pcbnew.B_Cu for t in _fx.tracks_of(ctx, "VOUT")))
 
     def test_unknown_current_uses_given_width(self):
         board, _ = testing.boost_fixture(self.tmp)
@@ -208,14 +352,63 @@ class SensitiveTests(unittest.TestCase):
         self.assertTrue(_connected(ctx, "FB"))
         self.assertTrue(all(abs(pcbnew.ToMM(t.GetWidth()) - 0.3) < 1e-6 for t in _fx.tracks_of(ctx, "FB")))
 
-    def test_own_pad_inside_keep_apart_is_named_in_failure(self):
+    def test_own_pad_inside_keep_apart_enters_there_and_is_named(self):     # ruling R24 (laemp CTRL_*)
         ctx = self.load()
         c = self.constraints()
         c.keep_apart = [KeepApart("net:SW", "U2", 30.0, _fx.SRC)]      # SW copper is within 30 mm of the SIG_A pads
         critical.route_loops(ctx, c)
         log = signals.route_sensitive(ctx, c)
+        self.assertIn("SIG_A", log.routed)                             # was failed: the net could not leave its pad
+        self.assertTrue(_connected(ctx, "SIG_A"))
+        self.assertTrue(any("keep-apart net:SW ~ U2" in n and "only at that pad" in n for n in log.notes), log.notes)
+
+    def test_own_pad_inside_keep_apart_keeps_the_rest_of_the_region(self):
+        ctx = self.load()
+        c = self.constraints()
+        critical.route_loops(ctx, c)
+        obs, notes = signals.keep_apart_obstacles(ctx, c, "SIG_A")
+        self.assertEqual(notes, [])                                    # 5 mm: no SIG_A pad inside, region whole
+        whole = sum(o.Area() for o in obs)
+        sw = rc_common.P(next(p for p in ctx.pads if p.GetNetname() == "SW").GetPosition())
+        u2 = next(f for f in ctx.fps if f.GetReference() == "U2")
+        pad = next(p for p in u2.Pads() if p.GetNetname() == "SIG_A")
+        pad.SetPosition(rc_common.V(sw[0] + 3.0, sw[1]))               # now 3 mm from SW copper: inside the region
+        obs2, notes2 = signals.keep_apart_obstacles(ctx, c, "SIG_A")
+        self.assertTrue(notes2)
+        cut = sum(o.Area() for o in obs2)
+        self.assertLess(cut, whole)                                    # a hole round the pad ...
+        self.assertGreater(cut, 0.5 * whole)                           # ... not the whole region dropped
+
+    def test_failed_signal_net_leaves_no_partial_copper(self):
+        testing.add_fp(self.board, "R6", *R06, (6.0, 44.0), nets={"1": "SIG_A", "2": "SIG_E"})
+        testing.add_track(self.board, "VIN", [(3.5, 42.5), (8.5, 42.5), (8.5, 45.5), (3.5, 45.5), (3.5, 42.5)], 0.3)
+        ctx = self.load()
+        c = self.constraints()
+        critical.route_loops(ctx, c)
+        log = signals.route_sensitive(ctx, c)
         why = dict(log.failed)["SIG_A"]
-        self.assertIn("keep-apart net:SW ~ U2", why)
+        self.assertIn("left to Freerouting", why)
+        self.assertEqual([t for t in ctx.tracks() if t.GetNetname() == "SIG_A"], [])   # R5 - U2 was routed, then removed
+
+    def test_short_signal_nets_are_routed_first(self):
+        ctx = self.load()
+        c = self.constraints()
+        critical.route_loops(ctx, c)
+        import netroute
+        order, real = [], netroute.route_net
+
+        def spy(ctx_, net, *a, **k):
+            order.append(net)
+            return real(ctx_, net, *a, **k)
+        netroute.route_net = spy
+        try:
+            signals.route_sensitive(ctx, c)
+        finally:
+            netroute.route_net = real
+        self.assertEqual(sorted(order), sorted(set(order)))
+        spans = [signals.net_span(ctx, n) for n in order]
+        self.assertEqual(spans, sorted(spans), list(zip(order, spans)))
+        self.assertGreater(len(order), 1)
 
     def test_mcu_net_far_from_switching_block_is_left_alone(self):
         ctx = self.load()

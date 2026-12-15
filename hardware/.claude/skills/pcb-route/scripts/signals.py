@@ -163,31 +163,69 @@ def _region(ctx, side, mm):
     return out
 
 
+EXIT_MARGIN_MM = 1.0
+
+
 def keep_apart_obstacles(ctx, c, net):
-    """(obstacle polygons, notes). A note names each keep-apart rule whose region already contains a pad of the net
-    itself: such a net cannot meet the rule at that pad, so a routing failure is reported with the rule named."""
+    """(obstacle polygons, notes). A keep-apart region that already holds a pad of the net itself (an MCU control line
+    ending on a converter pin next to its switch node, laemp CTRL_*) cannot be met at that pad: the region gets a hole
+    round the pad, as deep as the pad sits inside it plus EXIT_MARGIN_MM, so the track enters it only there, and a
+    note names the rule. Without the hole the net could not be routed at all and Freerouting would get it with no
+    keep-apart at all (ruling R24)."""
     obs, notes = [], []
     own = [P(p.GetPosition()) for p in ctx.pads if p.GetNetname() == net]
     for k in c.keep_apart:
         for mine, other in ((k.a, k.b), (k.b, k.a)):
             if _belongs(ctx, mine, net) and not _belongs(ctx, other, net):
-                region = _region(ctx, other, float(k.min_mm))
-                obs += region
-                if any(poly.Contains(V(*pt)) for poly in region for pt in own):
-                    notes.append("a pad of %s lies inside keep-apart %s ~ %s (%.1f mm)" % (net, k.a, k.b, k.min_mm))
+                core = _region(ctx, other, 0.0)
+                for poly in _region(ctx, other, float(k.min_mm)):
+                    inside = [pt for pt in own if poly.Contains(V(*pt))]
+                    for pt in inside:
+                        depth = float(k.min_mm) - min(_dist_to_poly(pt, q) for q in core)
+                        poly.BooleanSubtract(_capsule(pt, pt, max(0.0, depth) + EXIT_MARGIN_MM))
+                    if inside:
+                        note = ("a pad of %s lies inside keep-apart %s ~ %s (%.1f mm): the track enters it only at "
+                                "that pad" % (net, k.a, k.b, k.min_mm))
+                        if note not in notes:
+                            notes.append(note)
+                    obs.append(poly)
     return obs, notes
+
+
+def net_span(ctx, net):
+    """Length (mm) of the net's pad-to-pad spanning tree (Prim), the routing order key: short nets first, so a long
+    run cannot wall in a short one (laemp: the A1 -> J1 display lines closed off the encoder legs next to J1)."""
+    pts = [P(p.GetPosition()) for p in ctx.pads if p.GetNetname() == net]
+    if len(pts) < 2:
+        return 0.0
+    best = {i: dist(pts[0], pts[i]) for i in range(1, len(pts))}
+    total = 0.0
+    while best:
+        i = min(best, key=best.get)
+        total += best.pop(i)
+        for j in best:
+            best[j] = min(best[j], dist(pts[i], pts[j]))
+    return total
 
 
 def route_sensitive(ctx, c):
     log = RouteLog()
     nets, skipped = sensitive_nets(ctx, c)
     log.skipped.extend(skipped)
-    for net in nets:
+    for net in sorted(nets, key=lambda n: (net_span(ctx, n), n)):
         obs, notes = keep_apart_obstacles(ctx, c, net)
         n_before = len(log.failed)
         allowed = netroute.allowed_layers(ctx, c, net)
+        before = {id(t) for t in ctx.items}
         netroute.route_net(ctx, net, allowed, netroute.class_width(ctx, net), log, obstacles=obs)
-        if notes and len(log.failed) > n_before:
+        if len(log.failed) > n_before:
+            # the script router has one layer and no vias: a net it cannot finish (crossing nets, laemp's display and
+            # encoder lines) is left whole to Freerouting, its partial legs removed so they wall in no later net
+            for t in [t for t in ctx.items if id(t) not in before and ctx.alive(t)]:
+                t.SetLocked(False)
+                ctx.remove(t)
             n, why = log.failed[-1]
-            log.failed[-1] = (n, why + "; " + "; ".join(notes))
+            log.failed[-1] = (n, why + "".join("; " + x for x in notes) + "; partial legs removed, left to Freerouting")
+        elif notes:
+            log.notes += notes
     return log

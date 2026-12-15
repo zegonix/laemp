@@ -48,9 +48,11 @@ def _outer(ctx, c, net):
 
 def route_loops(ctx, c):
     """Route every loop leg on the footprints' side at max(net rule width, net class width), shortest first; a
-    ground (return) leg gets the loop width, the widest of the loop's other legs. Then the rest of each loop's
-    switching node (e.g. the inductor's SW pad) at the switching legs' width. Layers: outer copper the layer rules
-    allow for the net. Tracks are locked. A leg that cannot be routed on one layer is logged as failed."""
+    ground (return) leg gets the loop width, the widest of the loop's other legs. Order: the loops' other legs, then
+    the rest of each loop's switching node (e.g. the inductor's SW pad) at the switching legs' width, then the ground
+    legs: a ground leg has to go round the converter and, routed earlier, closed the switching node off from its
+    inductor on every laemp converter (ruling R24). Layers: outer copper the layer rules allow for the net. Tracks
+    are locked. A leg that cannot be routed on one layer is logged as failed."""
     log = RouteLog()
     rule_w = {n.net: float(n.min_width_mm or 0.0) for n in c.nets}
 
@@ -64,22 +66,24 @@ def route_loops(ctx, c):
         legs += [(length, net, pa, pb, lp.id) for length, net, pa, pb in lp_legs]
     legs.sort(key=lambda t: (t[0], t[1], t[2].GetParentFootprint().GetReference(), t[2].GetNumber()))
     failed = {}
-    for _length, net, pa, pb, lid in legs:
-        if len({netroute.components(ctx, net, [pa, pb]).find(i) for i in (0, 1)}) == 1:
-            continue                                     # already joined by copper (an earlier leg or a pre-route)
-        width = max(own_w(net), loop_w[lid]) if _is_ground(net) else own_w(net)
-        # footprints' side first (leg_layers sorts), then the other outer layer; never an inner layer
-        ok, why = netroute.route_leg(ctx, net, pa, pb, _outer(ctx, c, net), width)
-        if not ok:
-            failed.setdefault(net, "%s.%s to %s.%s: %s" % (
-                pa.GetParentFootprint().GetReference(), pa.GetNumber(),
-                pb.GetParentFootprint().GetReference(), pb.GetNumber(), why))
-    for net in sorted(failed):
-        log.fail(net, failed[net])
-    for _length, net, _pa, _pb, _lid in legs:
-        if net not in failed:
-            log.ok(net)
+
+    def route_legs(which):
+        for _length, net, pa, pb, lid in which:
+            if len({netroute.components(ctx, net, [pa, pb]).find(i) for i in (0, 1)}) == 1:
+                continue                                 # already joined by copper (an earlier leg or a pre-route)
+            width = max(own_w(net), loop_w[lid]) if _is_ground(net) else own_w(net)
+            # footprints' side first (leg_layers sorts), then the other outer layer; never an inner layer. route_leg
+            # necks down at fine-pitch pads; a ground return leg that cannot get the loop width falls back to its own
+            ok, why = netroute.route_leg(ctx, net, pa, pb, _outer(ctx, c, net), width,
+                                         min_width=own_w(net) if _is_ground(net) else None)
+            if not ok:
+                failed.setdefault(net, "%s.%s to %s.%s: %s" % (
+                    pa.GetParentFootprint().GetReference(), pa.GetNumber(),
+                    pb.GetParentFootprint().GetReference(), pb.GetNumber(), why))
+
+    route_legs([t for t in legs if not _is_ground(t[1])])
     # the switching node: every pad of sw_net joined (the loop legs only reach the loop's own pads)
+    sw_failed = {}
     for lp in c.loops:
         net = lp.sw_net
         if not net or not any(p.GetNetname() == net for p in ctx.pads):
@@ -87,10 +91,20 @@ def route_loops(ctx, c):
         width = max([own_w(n) for _l, n, _a, _b in _loop_legs(ctx, lp) if n == net] or [loop_w[lp.id] or own_w(net)])
         sub = RouteLog()
         netroute.route_net(ctx, net, _outer(ctx, c, net), width, sub)
-        if sub.failed:
-            log.fail(net, "switching node of %s: %s" % (lp.id, sub.failed[0][1]))
-        elif net not in failed:
+        if sub.failed or sub.skipped:                    # skipped: a pad on the other side, a via is needed
+            sw_failed[net] = "switching node of %s: %s" % (lp.id, (sub.failed or sub.skipped)[0][1])
+    route_legs([t for t in legs if _is_ground(t[1])])
+    for net in sorted(failed):
+        log.fail(net, failed[net])
+    for net in sorted(n for n in sw_failed if n not in failed):
+        log.fail(net, sw_failed[net])
+    for _length, net, _pa, _pb, _lid in legs:
+        if net not in failed and net not in sw_failed:
             log.ok(net)
+    for lp in c.loops:
+        if lp.sw_net and lp.sw_net not in failed and lp.sw_net not in sw_failed \
+                and any(p.GetNetname() == lp.sw_net for p in ctx.pads):
+            log.ok(lp.sw_net)
     g = netroute.view(ctx)
     for lp in c.loops:                                   # the routed copper decides the loop area, not the pad centres
         try:
