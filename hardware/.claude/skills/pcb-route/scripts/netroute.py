@@ -251,19 +251,24 @@ def route_net(ctx, net, allowed, width, log, obstacles=None, max_tries=6):
         log.ok(net)
         return
     first_fail, other_fail = None, None
-    while True:                                    # the tree is the component holding pad 0
-        out = {uf.find(i) for i in range(len(pads))} - {uf.find(0)}
-        if not out:
+    n = len(pads)
+    while True:
+        # a forest, shortest gap between any two components first: growing only the tree of pad 0 left the rest
+        # apart whenever pad 0 needed a via (a back-side pad of an LED net listed first, ruling R27)
+        if len({uf.find(i) for i in range(n)}) == 1:
             break
-        inside = [i for i in range(len(pads)) if uf.find(i) == uf.find(0)]
-        cands = sorted((dist(pos[i], pos[j]), i, j) for i in inside for j in range(len(pads))
-                       if uf.find(j) in out)
+        cands = sorted((dist(pos[i], pos[j]), i, j) for i in range(n) for j in range(i + 1, n)
+                       if uf.find(i) != uf.find(j))
         tried, done = {}, False
         for d, i, j in cands:
-            rj = uf.find(j)
-            if tried.get(rj, 0) >= 2 or sum(tried.values()) >= max_tries:
+            key = (min(uf.find(i), uf.find(j)), max(uf.find(i), uf.find(j)))
+            if not leg_layers(pads[i], pads[j], allowed):
+                # no shared layer: the script stages make no vias; route_leg only words the reason, no try is spent
+                first_fail = first_fail or route_leg(ctx, net, pads[i], pads[j], allowed, width, obstacles)[1]
                 continue
-            tried[rj] = tried.get(rj, 0) + 1
+            if tried.get(key, 0) >= 2 or sum(tried.values()) >= max_tries:
+                continue
+            tried[key] = tried.get(key, 0) + 1
             ok, why = route_leg(ctx, net, pads[i], pads[j], allowed, width, obstacles)
             if ok:
                 uf.union(i, j)
@@ -272,7 +277,7 @@ def route_net(ctx, net, allowed, width, log, obstacles=None, max_tries=6):
             first_fail = first_fail or why
             if not why.startswith(NEEDS_VIA):
                 other_fail = other_fail or why
-        if not done:                               # nothing reachable from the tree: stop
+        if not done:                               # no further gap can be closed here: stop
             break
     if len({uf.find(k) for k in range(len(pads))}) == 1:
         log.ok(net)

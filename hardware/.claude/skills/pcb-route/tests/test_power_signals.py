@@ -312,6 +312,24 @@ class PowerTests(unittest.TestCase):
         self.assertTrue(_fx.tracks_of(ctx, "VOUT"))             # the front-side pads are still joined
         self.assertFalse(any(t.GetLayer() == pcbnew.B_Cu for t in _fx.tracks_of(ctx, "VOUT")))
 
+    def test_front_pads_are_joined_when_the_first_pad_is_on_the_back(self):   # ruling R27 (flaky 4/12 before)
+        # the pad order follows the footprint order KiCad gives the board; with the back-side U2.8 first, route_net
+        # grew only the tree of pad 0, every leg from it needed a via, and the front pads stayed apart
+        board, _ = testing.boost_fixture(self.tmp)
+        ctx = rc_common.Ctx(str(board))
+        for f in ctx.fps:
+            if f.GetReference() == "U2":
+                f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_TOP_BOTTOM)
+        u28 = [p for p in ctx.pads if p.GetNetname() == "VOUT" and p.GetParentFootprint().GetReference() == "U2"]
+        ctx.pads = u28 + [p for p in ctx.pads if p not in u28]
+        c = _fx.cons(nets=[_fx.NetRule("VOUT", 0.5, 0.5, None, False, _fx.SRC)])
+        log = power.route_power(ctx, c, skip_nets=set())
+        self.assertEqual([n for n, _ in log.skipped], ["VOUT"])
+        front = [p for p in ctx.pads if p.GetNetname() == "VOUT" and p not in u28]
+        import netroute
+        uf = netroute.components(ctx, "VOUT", front)
+        self.assertEqual(len({uf.find(i) for i in range(len(front))}), 1)   # D1.1, C2.1, R1.1 joined on F.Cu
+
     def test_unknown_current_uses_given_width(self):
         board, _ = testing.boost_fixture(self.tmp)
         ctx = rc_common.Ctx(str(board))
