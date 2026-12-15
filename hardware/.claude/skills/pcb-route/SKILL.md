@@ -26,9 +26,13 @@ it in the background.
 Stages, in order: `critical.py` (loop legs shortest first, then the rest of each switching node such as the
 inductor pad, then the ground return legs at the loop width, falling back to the ground net's own width; locked)
 -> `pours.py` (zones + refill; zone minimum width = the board's minimum track width) -> `power.py` (nets with a
-rule, poured nets skipped) -> `signals.py` (feedback and sensitive nets, shortest first, keep-apart obstacles; a
+rule, poured nets skipped; a block pour's fed pads that its fill does not reach are joined by a track to the
+nearest pad on the pour's side) -> `signals.py` (feedback and sensitive nets, shortest first, keep-apart obstacles; a
 net it cannot finish has its partial legs removed and is left whole to Freerouting) -> `vias.py` (thermal vias, GND
-stitching) -> `freeroute.py` (Freerouting, best of up to three runs, then post-clean) -> `run_cleanup.py` ->
+stitching) -> `freeroute.py` (Freerouting, best of up to three runs, then post-clean; in the DSN only the zones on plane
+layers stay planes, so Freerouting routes the pads of outer-layer pours instead of taking them for connected) ->
+plane joins (a pad of a plane net still cut off from its plane, e.g. in a B.Cu GND fill island, gets a locked via
+next to it; route.md lists any that found no room) -> `run_cleanup.py` ->
 refill -> layout-gate stage `routed`. The script stages route each leg on one layer and make no vias: a wide track
 leaves a fine-pitch pad through a neck (at most 1.2 mm, as narrow as needed down to the board's minimum track width,
 which the gate's width check allows), long legs search on a coarser grid, and a net whose pads only meet through a

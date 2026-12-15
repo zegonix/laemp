@@ -330,6 +330,24 @@ class PowerTests(unittest.TestCase):
         uf = netroute.components(ctx, "VOUT", front)
         self.assertEqual(len({uf.find(i) for i in range(len(front))}), 1)   # D1.1, C2.1, R1.1 joined on F.Cu
 
+    def test_fed_pad_the_pour_misses_is_routed(self):                  # ruling R27 (laemp U3.6/U4.6/U6.6 on +15V)
+        import pours
+        from pcbkit.constraints import PourRule
+        board, _ = testing.boost_fixture(self.tmp)
+        testing.add_zone(board, "VIN", "F.Cu", (11.0, 27.0, 17.0, 33.0))       # covers C1 only, not U1.4/U1.5
+        ctx = rc_common.Ctx(str(board))
+        pours.refill(ctx.b)
+        c = _fx.cons(blocks=[_fx.boost_block()],
+                     nets=[_fx.NetRule("VIN", 0.5, 0.5, None, False, _fx.SRC)],
+                     pours=[PourRule("VIN", ["F.Cu"], 1.0, ["B1"], False, 1, _fx.SRC)])
+        log = power.route_power(ctx, c, skip_nets=set())
+        vin = [p for p in ctx.pads if p.GetNetname() == "VIN" and p.GetParentFootprint().GetReference() in ("U1", "C1")]
+        import netroute
+        uf = netroute.components(ctx, "VIN", vin)
+        self.assertEqual(len({uf.find(i) for i in range(len(vin))}), 1, (log.routed, log.failed))
+        self.assertIn("VIN", log.routed)
+        self.assertTrue(all(t.IsLocked() for t in _fx.tracks_of(ctx, "VIN")))
+
     def test_unknown_current_uses_given_width(self):
         board, _ = testing.boost_fixture(self.tmp)
         ctx = rc_common.Ctx(str(board))
