@@ -131,6 +131,27 @@ def sw_node_length(g, net):
     return sum(dist(P(t.GetStart()), P(t.GetEnd())) for t in g.tracks_of_net(net))
 
 
+def mst_length(pts):
+    """Length (mm) of the minimum spanning tree of points (Prim); 0 for fewer than two points. Shared by pcb-place
+    (ruling R1): the pad-centre switching-node length before routing."""
+    if len(pts) < 2:
+        return 0.0
+    best = {i: dist(pts[i], pts[0]) for i in range(1, len(pts))}
+    total = 0.0
+    while best:
+        i = min(best, key=best.get)
+        total += best.pop(i)
+        for j in best:
+            best[j] = min(best[j], dist(pts[i], pts[j]))
+    return total
+
+
+def sw_node_pad_length(g, net):
+    """Placement-stage switching-node length: the spanning tree of the net's pad centres, mm. Copper can only be
+    longer, so a node over its limit here fails once routed too."""
+    return mst_length([P(p.GetPosition()) for p in g.pads_of_net(net)])
+
+
 def _anchor_xy(g, ref):
     for f in g.rc.fps:
         if f.GetReference() == ref:
@@ -140,7 +161,8 @@ def _anchor_xy(g, ref):
 
 
 def check_loops(g, c, routed):
-    """Loop area per loop rule (union of lobes), switch-node length once routed, and one failing offender per
+    """Loop area per loop rule (union of lobes), switch-node length (track length once routed, the pad-centre
+    spanning tree at placement), and one failing offender per
     switching regulator in c.loops_unknown: a board with switching regulators never passes on zero loop rules."""
     offenders, worst, notes = [], 0.0, []
     reported_sw = set()
@@ -170,4 +192,11 @@ def check_loops(g, c, routed):
                 x, y = P(ts[0].GetStart())
                 offenders.append(Offender(lp.sw_net, round(x, 3), round(y, 3),
                                           "switching node %.2f mm > %.2f mm" % (ln, lp.max_sw_len_mm)))
+        if not routed and lp.sw_net and lp.sw_net not in reported_sw:
+            ln = sw_node_pad_length(g, lp.sw_net)
+            if ln > float(lp.max_sw_len_mm) + 1e-9:
+                reported_sw.add(lp.sw_net)
+                x, y = P(g.pads_of_net(lp.sw_net)[0].GetPosition())
+                offenders.append(Offender(lp.sw_net, round(x, 3), round(y, 3), "switching node %.2f mm (pad-centre "
+                                          "tree) > %.2f mm" % (ln, lp.max_sw_len_mm)))
     return CheckResult("loops", not offenders, worst, 1.0, offenders, notes)

@@ -127,7 +127,23 @@ class LoopTests(unittest.TestCase):
         r = loops.check_loops(self.g(), c, routed=True)
         self.assertFalse(r.passed)
         self.assertIn("SW", {o.what for o in r.offenders})
-        self.assertTrue(loops.check_loops(self.g(), c, routed=False).passed)   # length only checked once routed
+        self.assertTrue(loops.check_loops(self.g(), c, routed=False).passed)   # no SW pads: nothing to span at placement
+
+    def test_sw_node_pad_centres_too_far_apart_fails_at_placement(self):    # ruling R25 (laemp inductors 7-12 mm out)
+        testing.add_fp(self.board, "RS1", *R, (30.775, 30), nets={"1": "SW"})   # pad 1 at (30, 30)
+        testing.add_fp(self.board, "RS2", *R, (33.775, 30), nets={"1": "SW"})   # (33, 30): 3 mm
+        testing.add_fp(self.board, "RS3", *R, (33.775, 34), nets={"1": "SW"})   # (33, 34): 3 + 4 = 7 mm tree
+        self.loop.sw_net, self.loop.max_sw_len_mm = "SW", 5.0
+        r = loops.check_loops(self.g(), _fx.cons_loops([self.loop]), routed=False)
+        self.assertFalse(r.passed)
+        self.assertEqual([o.what for o in r.offenders], ["SW"])
+        self.assertIn("switching node 7.00 mm (pad-centre tree) > 5.00 mm", r.offenders[0].detail)
+        self.loop.max_sw_len_mm = 7.5
+        self.assertTrue(loops.check_loops(self.g(), _fx.cons_loops([self.loop]), routed=False).passed)
+
+    def test_mst_length(self):
+        self.assertAlmostEqual(loops.mst_length([(0, 0), (3, 0), (3, 4), (0, 0.5)]), 7.5, delta=1e-9)
+        self.assertEqual(loops.mst_length([(1, 1)]), 0.0)
 
     def test_sw_node_short_enough_passes(self):
         testing.add_track(self.board, "SW", [(20, 40), (24, 40)], 0.5)
