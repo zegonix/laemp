@@ -58,6 +58,8 @@ generated `constraints.yaml`. A missing `board_rules.yaml` or `datasheet_rules.y
   makes a boost, one on its output rail a buck. Buck-boost and undecidable parts stay `ic` and are "loop unknown".
 - **Loops**: buck/boost hot-loop pad order (async with diode, sync without). The ground pin is PGND before GND
   before an exposed pad before AGND. Defaults, source `heuristic`: loop area 30 mm2, switching-node length 5 mm.
+  The switching-node length counts the IC's `sw_net` pads and the inductor's and diode's; a bootstrap cap (a cap
+  whose other pad is on a pin of the same IC) is left out, it carries only gate charge.
 - **Net names**: the analyzer's net names (`__unnamed_50`, `LED_RED+` without the sheet path) are mapped to the
   board's by the pads each net touches, so every rule names board nets. Nothing is guessed: an analyzer net whose
   pins sit on two board nets, two rule-carrying analyzer nets on one board net, or a net a rule needs that is on no

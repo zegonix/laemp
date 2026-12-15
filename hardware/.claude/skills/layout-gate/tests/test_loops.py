@@ -141,6 +141,45 @@ class LoopTests(unittest.TestCase):
         self.loop.max_sw_len_mm = 7.5
         self.assertTrue(loops.check_loops(self.g(), _fx.cons_loops([self.loop]), routed=False).passed)
 
+    def _buck_with_boot_cap(self):
+        """U9 SW = pin 1, BOOT = pin 6; L9.1 on SW 2-3 mm away; boot cap C9 (BOOT to SW) 8 mm out; C8, a snubber
+        (SW to R8, not an IC pin), counts. Returns pad positions."""
+        sot = ("Package_TO_SOT_SMD", "SOT-23-6")
+        testing.add_fp(self.board, "U9", *sot, (30, 30), nets={"1": "SW", "2": "GND", "5": "VIN", "6": "BOOT"})
+        testing.add_fp(self.board, "L9", "Inductor_SMD", "L_1210_3225Metric", (28.0, 26.5), rot=90,
+                       nets={"1": "SW", "2": "VOUT"})
+        testing.add_fp(self.board, "C9", "Capacitor_SMD", "C_0603_1608Metric", (30, 40), nets={"1": "BOOT", "2": "SW"})
+        pos = {k: _fx.pad_pos(self.board, *k) for k in (("U9", "1"), ("L9", "1"), ("C9", "2"))}
+        self.loop.sw_net, self.loop.max_sw_len_mm = "SW", 5.0
+        return pos
+
+    def test_boot_cap_is_left_out_of_the_switching_node(self):              # ruling R26 (laemp C17 on U1's SW)
+        pos = self._buck_with_boot_cap()
+        g = self.g()
+        self.assertEqual(loops.boot_cap_refs(g.rc.fps, "SW"), {"C9"})
+        sw_l = loops.dist(pos[("U9", "1")], pos[("L9", "1")])
+        self.assertLess(sw_l, 5.0)
+        self.assertAlmostEqual(loops.sw_node_pad_length(g, "SW"), sw_l, places=6)
+        self.assertTrue(loops.check_loops(g, _fx.cons_loops([self.loop]), routed=False).passed)
+
+    def test_snubber_cap_on_the_switching_node_still_counts(self):
+        self._buck_with_boot_cap()
+        testing.add_fp(self.board, "C8", "Capacitor_SMD", "C_0603_1608Metric", (40, 30), nets={"1": "SW", "2": "SN"})
+        testing.add_fp(self.board, "R8", *R, (44, 30), nets={"1": "SN", "2": "GND"})
+        g = self.g()
+        self.assertEqual(loops.boot_cap_refs(g.rc.fps, "SW"), {"C9"})
+        self.assertFalse(loops.check_loops(g, _fx.cons_loops([self.loop]), routed=False).passed)
+
+    def test_routed_boot_cap_branch_is_left_out(self):                       # ruling R26
+        pos = self._buck_with_boot_cap()
+        u, l, c = pos[("U9", "1")], pos[("L9", "1")], pos[("C9", "2")]
+        mid = ((u[0] + l[0]) / 2, (u[1] + l[1]) / 2)
+        testing.add_track(self.board, "SW", [u, mid, l], 0.5)
+        testing.add_track(self.board, "SW", [mid, (mid[0] + 3, mid[1]), (mid[0] + 3, c[1]), c], 0.3)   # T at mid
+        g = self.g()
+        self.assertAlmostEqual(loops.sw_node_length(g, "SW"), loops.dist(u, l), places=3)
+        self.assertTrue(loops.check_loops(g, _fx.cons_loops([self.loop]), routed=True).passed)
+
     def test_mst_length(self):
         self.assertAlmostEqual(loops.mst_length([(0, 0), (3, 0), (3, 4), (0, 0.5)]), 7.5, delta=1e-9)
         self.assertEqual(loops.mst_length([(1, 1)]), 0.0)

@@ -1,4 +1,4 @@
-﻿"""In-block placement: anchor first, then switching-loop parts, the rest of each switching node (the inductor),
+"""In-block placement: anchor first, then switching-loop parts, the rest of each switching node (the inductor),
 keep-near parts, the remaining members.
 Deterministic: candidates are scanned in a fixed order and only a strictly lower cost replaces the best."""
 import math
@@ -9,7 +9,7 @@ import pcbnew as pn
 sys.dont_write_bytecode = True
 
 import geom  # noqa: E402
-from checks.loops import mst_length, polygon_area  # noqa: E402  (layout-gate/scripts is on sys.path, ruling R1)
+from checks.loops import boot_cap_refs, mst_length, polygon_area  # noqa: E402  (layout-gate/scripts on sys.path, R1)
 
 GRID_MM = 0.25
 SEARCH_MM = 8.0
@@ -239,6 +239,8 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
     # R23) + 0.01 x the loop perimeter as a tie-break towards the compact pose + the connection-length term; a part
     # with a pad on the loop's sw_net also pays 1 mm2 per mm of the switching node's pad-centre tree and 100 mm2 per
     # mm over max_sw_len_mm (a collinear diode 4.5 mm out scored ~0 on area alone, ruling R25)
+    # a bootstrap cap on a switching node does not count towards its length (BOOT-SW gate charge only, ruling R26)
+    boot = {lp.sw_net: boot_cap_refs(p.fps.values(), lp.sw_net) for lp in loops if lp.sw_net}
     for loop in loops:
         for idx, (ref, _num) in enumerate(loop.pads):
             if ref in p.poses or ref not in members:
@@ -252,7 +254,8 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                 center = p.poses[block.anchor][:2]
 
             kn = target_sets(by_ref.get(ref, []))
-            sw_fixed = [(x, y) for _r, _n, n, x, y in p.pads if loop.sw_net and n == loop.sw_net]
+            sw_skip = boot.get(loop.sw_net, set())
+            sw_fixed = [(x, y) for r, _n, n, x, y in p.pads if loop.sw_net and n == loop.sw_net and r not in sw_skip]
 
             def cost(pads, x, y, loop=loop, ref=ref, kn=kn, sw_fixed=sw_fixed):
                 poly = []
@@ -266,7 +269,8 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                 c = _area(poly) + PERIMETER_WEIGHT * _perimeter(poly) + CONN_WEIGHT * p.conn_len(pads, x, y)
                 for mx, s in kn:
                     c += SHORTFALL_WEIGHT * max(0.0, _set_dist(pads, x, y, s) - mx)
-                own_sw = [(px + x, py + y) for _num, n, px, py in pads if loop.sw_net and n == loop.sw_net]
+                own_sw = [(px + x, py + y) for _num, n, px, py in pads
+                          if loop.sw_net and n == loop.sw_net and ref not in boot.get(loop.sw_net, ())]
                 if own_sw:                     # a loop pad on the switching node (the diode): keep the node short
                     tree = mst_length(sw_fixed + own_sw)
                     c += SW_WEIGHT * tree + SHORTFALL_WEIGHT * max(0.0, tree - float(loop.max_sw_len_mm))
@@ -283,9 +287,9 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
         if not net:
             continue
         for ref in p.members:
-            if ref in p.poses or not any(n == net for _num, n, _x, _y in p.model(ref, 0)[1]):
+            if ref in p.poses or ref in boot[net] or not any(n == net for _num, n, _x, _y in p.model(ref, 0)[1]):
                 continue
-            placed = [(x, y) for _r, _n, n, x, y in p.pads if n == net]
+            placed = [(x, y) for r, _n, n, x, y in p.pads if n == net and r not in boot[net]]
             if not placed:
                 continue
             kn = target_sets(by_ref.get(ref, []))
@@ -354,7 +358,7 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
     for loop in loops:
         if loop.sw_net and loop.sw_net not in seen:
             seen.add(loop.sw_net)
-            ln = mst_length([(x, y) for _r, _n, n, x, y in p.pads if n == loop.sw_net])
+            ln = mst_length([(x, y) for r, _n, n, x, y in p.pads if n == loop.sw_net and r not in boot[loop.sw_net]])
             if ln > float(loop.max_sw_len_mm) + 1e-9:
                 sw_long.append((loop.id, loop.sw_net, ln, float(loop.max_sw_len_mm)))
     return Poses(p.poses, unmet=unmet, widened=p.widened, sw_long=sw_long)

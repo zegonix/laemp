@@ -67,7 +67,8 @@ the rule.
   per mm a loop part misses its own keep-near rule and 0.01 x the loop perimeter as a tie-break; a loop part on the
   switching node, such as the diode, also pays 1 mm2 per mm of the node's pad-centre tree and 100 mm2 per mm over
   `max_sw_len_mm`), then the rest of each switching node (the inductor: its sw_net pad as close as possible to the
-  placed sw_net pads, connection length as tie-break), then
+  placed sw_net pads, connection length as tie-break; a bootstrap cap, BOOT to SW, is no part of the node's length
+  here or in the gate, so it is placed later like any other part), then
   keep-near parts (decoupling, feedback; a rule with a `to_pads` set, e.g. all VIN pads, is optimised to the nearest
   of them and "keep-near unmet" names that pad), then the rest by shortest connection length. Each part is searched on a
   0.25 mm grid within 8 mm of where it belongs; only if nothing fits there is the search widened to 12 mm, then

@@ -1,4 +1,4 @@
-﻿import _paths  # noqa: F401
+import _paths  # noqa: F401
 import sys
 import tempfile
 import unittest
@@ -52,14 +52,17 @@ def any_courtyard_overlap(b, block):
     return any(geom.overlaps(rects[i], rects[j]) for i in range(len(rects)) for j in range(i))
 
 
-def buck_fixture(tmp, cout_x=3.0, diode=True):
+def buck_fixture(tmp, cout_x=3.0, diode=True, boot_at=None):
     """Async buck around U1 (15, 15): loop C1-U1(VIN, SW)-D1-C1, SW = U1.1 + D1.1 + L1.1; L1.2 is VOUT, whose only
     other pad is the locked output cap C2 out at x = cout_x. diode=False: synchronous, loop C1-U1(VIN, GND)-C1 and
     SW = U1.1 + L1.1. The boost fixture cannot show a far inductor: its L1's other pad is VIN, which sits on the IC,
-    so connection length already pulls it in."""
+    so connection length already pulls it in. boot_at=(x, y): a locked bootstrap cap C3 (U1.6 BOOT to SW) there."""
     board = testing.make_board(tmp, (40.0, 30.0))
     testing.add_fp(board, "U1", "Package_TO_SOT_SMD", "SOT-23-6", (15, 15),
-                   nets={"1": "SW", "2": "GND", "3": "FB", "4": "EN", "5": "VIN"})
+                   nets={"1": "SW", "2": "GND", "3": "FB", "4": "EN", "5": "VIN", "6": "BOOT" if boot_at else ""})
+    if boot_at:
+        testing.add_fp(board, "C3", "Capacitor_SMD", "C_0603_1608Metric", boot_at, nets={"1": "BOOT", "2": "SW"},
+                       locked=True)
     testing.add_fp(board, "C1", "Capacitor_SMD", "C_0805_2012Metric", (15, 20), nets={"1": "VIN", "2": "GND"})
     if diode:
         testing.add_fp(board, "D1", "Diode_SMD", "D_SOD-123", (20, 20), nets={"1": "SW", "2": "GND"})
@@ -72,6 +75,8 @@ def buck_fixture(tmp, cout_x=3.0, diode=True):
     else:
         block = Block("U1", "buck", "U1", ["U1", "C1", "L1", "C2"], None, SRC)
         pads = [("C1", "1"), ("U1", "5"), ("U1", "2"), ("C1", "2")]
+    if boot_at:
+        block.members.append("C3")
     return board, block, Loop("U1.buck", "U1", pads, 30, "SW", 5, SRC)
 
 
@@ -108,6 +113,17 @@ class SwitchNodeTest(unittest.TestCase):                                # ruling
             x, y, rot = poses[r]
             pts += [(px + x, py + y) for num, _net, px, py in geom.local_model(fps[r], rot)[1] if num == n]
         self.assertLessEqual(intra._area(pts), loop.max_area_mm2)
+
+    def test_boot_cap_branch_does_not_count(self):                    # ruling R26 (laemp C17 on U1's SW)
+        path, block, loop = buck_fixture(self._t.name, boot_at=(15.0, 25.0))   # locked, 10 mm below U1
+        b = pn.LoadBoard(str(path))
+        poses = intra.place_block(b, block, [loop], [], (15.0, 15.0, 0.0), [])
+        self.assertEqual(poses.sw_long, [])                                 # C3 left out of the node, as the gate does
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        pts = [(px + x, py + y) for r, (x, y, rot) in poses.items() if r != "C3"
+               for _n, nn, px, py in geom.local_model(fps[r], rot)[1] if nn == "SW"]
+        self.assertLessEqual(gate_loops.mst_length(pts), loop.max_sw_len_mm)
+        self.assertGreater(sw_tree(b, poses), loop.max_sw_len_mm)           # with C3 the tree is long
 
     def test_switching_node_over_its_limit_is_recorded(self):
         path, block, loop = buck_fixture(self._t.name)

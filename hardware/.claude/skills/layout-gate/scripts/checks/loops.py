@@ -1,5 +1,6 @@
 """Switching-loop checks: loop polygon area (pad centres at placement, copper path once routed) and switch-node length."""
 import heapq
+import re
 import sys
 
 sys.dont_write_bytecode = True
@@ -126,9 +127,99 @@ def loop_polygon(g, loop, routed):
     return poly
 
 
+_CAP_REF = re.compile(r"^C\d")
+
+
+def boot_cap_refs(fps, net):
+    """Refs on switching node `net` whose copper does not count towards max_sw_len_mm: a capacitor (ref C<n>, two
+    pads) whose other pad sits on a net that a pin of an IC on `net` (a part with three or more pads) also carries:
+    the bootstrap cap (BOOT/BST to SW), which only carries gate charge. Shared by pcb-place (ruling R1)."""
+    fps = list(fps)
+    on = [f for f in fps if any(p.GetNetname() == net for p in f.Pads())]
+    ic_nets = set()
+    for f in on:
+        pads = list(f.Pads())
+        if len({p.GetNumber() for p in pads}) >= 3:
+            ic_nets |= {p.GetNetname() for p in pads if p.GetNetname() and p.GetNetname() != net}
+    out = set()
+    for f in on:
+        pads = list(f.Pads())
+        if not _CAP_REF.match(f.GetReference()) or len({p.GetNumber() for p in pads}) != 2:
+            continue
+        other = {p.GetNetname() for p in pads if p.GetNetname() != net}
+        if other and other <= ic_nets:
+            out.add(f.GetReference())
+    return out
+
+
+def sw_node_pads(g, net):
+    """The pads of `net` its switching-node length is measured over: all of them except a bootstrap cap's."""
+    skip = boot_cap_refs(g.rc.fps, net)
+    return [p for p in g.pads_of_net(net) if p.GetParentFootprint().GetReference() not in skip]
+
+
+def _split_at_joints(segs):
+    """Segments [(a, b, layer, w)] split where another segment's end lies inside them (a T joint)."""
+    ends = [(e, s[2]) for s in segs for e in (s[0], s[1])]
+    out = []
+    for a, b, lay, w in segs:
+        cuts = []
+        L = dist(a, b)
+        for e, el in ends:
+            if el != lay or L < 1e-9:
+                continue
+            t = ((e[0] - a[0]) * (b[0] - a[0]) + (e[1] - a[1]) * (b[1] - a[1])) / (L * L)
+            if 1e-6 < t < 1 - 1e-6:
+                q = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+                if dist(q, e) < 0.005:
+                    cuts.append((t, e))
+        pts = [a] + [e for _t, e in sorted(cuts)] + [b]
+        out += [(pts[i], pts[i + 1], lay, w) for i in range(len(pts) - 1) if dist(pts[i], pts[i + 1]) > 1e-9]
+    return out
+
+
 def sw_node_length(g, net):
-    """Total track length of `net` over all layers, mm."""
-    return sum(dist(P(t.GetStart()), P(t.GetEnd())) for t in g.tracks_of_net(net))
+    """Routed switching-node length, mm: total track length of `net` over all layers. With a bootstrap cap on the net
+    (boot_cap_refs) only the copper that joins the counted pads (sw_node_pads) counts: branches that end anywhere
+    else, such as the run to the boot cap, are pruned leaf by leaf (vias join their layers)."""
+    tracks = g.tracks_of_net(net)
+    if not boot_cap_refs(g.rc.fps, net):
+        return sum(dist(P(t.GetStart()), P(t.GetEnd())) for t in tracks)
+    segs = _split_at_joints([(P(t.GetStart()), P(t.GetEnd()), t.GetLayer(), t.GetWidth()) for t in tracks])
+    keep = sw_node_pads(g, net)
+    vias = [(P(v.GetPosition()), set(v.GetLayerSet().CuStack())) for v in g.rc.items
+            if v.GetClass() == "PCB_VIA" and v.GetNetname() == net and g.rc.alive(v)]
+
+    def node(p, lay):
+        for vp, layers in vias:                         # a via is one node on every layer it spans
+            if lay in layers and dist(vp, p) < 0.005:
+                return ("via", key(vp))
+        return (key(p), lay)
+
+    def terminal(p, lay):
+        v = pn.VECTOR2I(int(round(pn.FromMM(p[0]))), int(round(pn.FromMM(p[1]))))
+        return any(pad.IsOnLayer(lay) and pad.HitTest(v) for pad in keep)
+
+    edges = {}
+    term = set()
+    for i, (a, b, lay, _w) in enumerate(segs):
+        na, nb = node(a, lay), node(b, lay)
+        edges[i] = (na, nb, dist(a, b))
+        for p, n in ((a, na), (b, nb)):
+            if terminal(p, lay):
+                term.add(n)
+    while True:
+        deg = {}
+        for na, nb, _l in edges.values():
+            deg[na] = deg.get(na, 0) + 1
+            deg[nb] = deg.get(nb, 0) + 1
+        leaves = [i for i, (na, nb, _l) in edges.items()
+                  if (deg[na] == 1 and na not in term) or (deg[nb] == 1 and nb not in term)]
+        if not leaves:
+            break
+        for i in leaves:
+            edges.pop(i, None)
+    return sum(l for _a, _b, l in edges.values())
 
 
 def mst_length(pts):
@@ -147,9 +238,9 @@ def mst_length(pts):
 
 
 def sw_node_pad_length(g, net):
-    """Placement-stage switching-node length: the spanning tree of the net's pad centres, mm. Copper can only be
-    longer, so a node over its limit here fails once routed too."""
-    return mst_length([P(p.GetPosition()) for p in g.pads_of_net(net)])
+    """Placement-stage switching-node length: the spanning tree of the centres of sw_node_pads (a bootstrap cap left
+    out), mm. Copper can only be longer, so a node over its limit here fails once routed too."""
+    return mst_length([P(p.GetPosition()) for p in sw_node_pads(g, net)])
 
 
 def _anchor_xy(g, ref):
