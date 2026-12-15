@@ -83,6 +83,32 @@ class LocksStripTest(unittest.TestCase):
         self.assertNotIn("U1", got)
 
 
+class SwigRemoveHazardTest(unittest.TestCase):
+    """BOARD.Remove + garbage collection corrupts pcbnew's SWIG types (seen running pcb-place on laemp: every
+    footprint came back as a bare SwigPyObject in apply_sides). Probed in a fresh process, see testing.swig_probe."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.board_path, _ = testing.boost_fixture(t.name)
+        for i in range(20):
+            testing.add_track(self.board_path, "GND", [(2 + 2 * i, 46), (3 + 2 * i, 46)], 0.3)
+        testing.add_zone(self.board_path, "GND", "B.Cu", (1, 1, 49, 49))
+        self.scripts = Path(strip.__file__).parent
+
+    def test_old_remove_pattern_corrupts_swig_types(self):
+        n, bad, again = testing.swig_probe(self.board_path, "for t in list(board.Tracks()):\n    board.Remove(t)\n")
+        if bad == 0 and again == "BOARD":
+            self.skipTest("this KiCad build no longer shows the BOARD.Remove hazard")
+        self.assertTrue(bad != 0 or again != "BOARD")
+
+    def test_strip_copper_keeps_swig_types(self):
+        body = "import strip\ncounts = strip.strip_copper(board)\nassert counts['tracks'] == 20, counts\n" \
+               "assert not list(board.Tracks()) and not list(board.Zones())\n"
+        self.assertEqual(testing.swig_probe(self.board_path, body, [self.scripts]),
+                         (len(testing._BOOST), 0, "BOARD"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

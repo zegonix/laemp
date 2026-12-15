@@ -261,13 +261,16 @@ def apply_poses(board, final):
 
 
 def apply_sides(board, c):
-    """Flip members of blocks whose `side` differs from their current side (locked parts never move)."""
+    """Flip members of blocks whose `side` differs from their current side (locked parts never move).
+    The footprint list is read once, before any flip, so no live GetFootprints() iteration runs across flips. (The
+    untyped SwigPyObjects first seen here on laemp came from strip.strip_copper's old BOARD.Remove, not from Flip.)"""
+    by_ref = {f.GetReference(): f for f in list(board.GetFootprints())}
     for blk in c.blocks:
         if blk.side not in ("F", "B"):
             continue
-        for f in board.GetFootprints():
-            if f.GetReference() in set(blk.members) | {blk.anchor} and not f.IsLocked() \
-                    and f.IsFlipped() != (blk.side == "B"):
+        for ref in sorted(set(blk.members) | {blk.anchor}):
+            f = by_ref.get(ref)
+            if f is not None and not f.IsLocked() and f.IsFlipped() != (blk.side == "B"):
                 f.Flip(f.GetPosition(), pn.FLIP_DIRECTION_TOP_BOTTOM)
 
 
