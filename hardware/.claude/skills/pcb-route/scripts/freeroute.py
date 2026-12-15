@@ -139,13 +139,39 @@ def restrict_classes(text, net_layers):
     return text[:a] + "".join(out) + text[b + 1:]
 
 
+def drop_planes(text, keep_layers):
+    """DSN text without the `(plane NET (polygon LAYER ...))` conduction areas on layers outside `keep_layers`.
+    KiCad exports every zone as a plane with its zone *outline*; Freerouting then counts every pad of the net inside
+    that outline as connected and never routes it. On a layer that also carries tracks the real fill is cut into
+    islands (laemp route3: the B.Cu GND fill in 30 pieces, 51 of 73 GND pads cut off from the In1 plane, 39 of 49
+    open connections), so only the planes on the `no_tracks` layers, which nothing can cut, stay."""
+    keep = set(keep_layers)
+    out, i = [], 0
+    for m in re.finditer(r"\(plane\s", text):
+        if m.start() < i:
+            continue
+        end = _close_of(text, m.start())
+        poly = re.search(r'\((?:polygon|rect|path|circle)\s+"?([^\s")]+)"?', text[m.start():end + 1])
+        if poly and poly.group(1) not in keep:
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            cut_from = line_start if not text[line_start:m.start()].strip() else m.start()
+            nl = text.find("\n", end)
+            cut_to = nl + 1 if nl >= 0 and not text[end + 1:nl].strip() else end + 1
+            out.append(text[i:cut_from])
+            i = cut_to
+    out.append(text[i:])
+    return "".join(out)
+
+
 def patch_dsn(src, dst, plane_layers, net_layers=None):
     """Write dst = src with every layer of `plane_layers` typed `power` and every wire_keepout on those layers removed.
     Other keepouts stay: a rule area that also forbids vias or fills is a real obstacle, only the 'no tracks' area
     (exported as wire_keepout) would make Freerouting refuse vias through a plane layer as well.
-    net_layers {net: [layer names]}: per-net layer restrictions (layer rules), written as restricted classes."""
+    net_layers {net: [layer names]}: per-net layer restrictions (layer rules), written as restricted classes.
+    Planes (zones) on any other layer are dropped (drop_planes), so Freerouting routes the pads of pour nets there."""
     text = Path(src).read_text(encoding="utf-8")
     text = restrict_classes(text, net_layers)
+    text = drop_planes(text, plane_layers)
     planes = set(plane_layers)
     for name in planes:
         q = re.escape(name)

@@ -99,10 +99,49 @@ class FreerouteTests(unittest.TestCase):
         self.assertIn("wire_keepout", section(t, "B.Cu"))
         self.assertEqual(section(t, "In1.Cu"), "")
 
-    def test_patch_dsn_without_planes_changes_nothing(self):
+    def test_patch_dsn_without_planes_changes_nothing_but_the_zones(self):
         out = self.tmp / "out.dsn"
         freeroute.patch_dsn(self.sample, out, [])
-        self.assertEqual(out.read_text(), self.sample.read_text())
+        self.assertIn("(plane GND", self.sample.read_text())
+        self.assertEqual(out.read_text(), freeroute.drop_planes(self.sample.read_text(), []))
+        self.assertNotIn("(plane ", out.read_text())                       # no plane layer: no zone is a plane
+
+    def test_patch_dsn_keeps_planes_only_on_plane_layers(self):         # ruling R27 (laemp: 51 GND pads cut off)
+        src = self.tmp / "src.dsn"
+        t = self.sample.read_text()
+        i = t.index("(plane GND")
+        src.write_text(t[:i] + '(plane GND (polygon B.Cu 0 0 0 1000 0 1000 -1000 0 -1000))\n    ' + t[i:])
+        out = self.tmp / "out.dsn"
+        freeroute.patch_dsn(src, out, ["In1.Cu"])
+        t = out.read_text()
+        self.assertRegex(t, r"\(plane GND \(polygon In1\.Cu")
+        self.assertNotRegex(t, r"\(plane GND \(polygon B\.Cu")
+        self.assertEqual(t.count("("), t.count(")"))
+
+    def test_pads_on_a_cut_outer_pour_are_routed(self):                # ruling R27, real Freerouting
+        board = testing.make_board(self.tmp, (40.0, 20.0), layers=4)
+        r = ("Resistor_SMD", "R_0603_1608Metric")
+        testing.add_fp(board, "R1", *r, (8, 10), nets={"1": "A", "2": "GND"})
+        testing.add_fp(board, "R2", *r, (32, 10), nets={"1": "B", "2": "GND"})
+        testing.add_fp(board, "R3", *r, (20, 2), nets={"1": "X", "2": "X2"})
+        # a wall with a 0.3 mm gap: KiCad's fill (0.2 clearance each side) cannot pass it, Freerouting's plane model
+        # does, so with the F.Cu plane in the DSN it took both GND pads for connected (HEAD: 1 open after refill)
+        testing.add_track(board, "X", [(20, 0.5), (20, 9.6)], 0.5)
+        testing.add_track(board, "X", [(20, 10.4), (20, 19.5)], 0.5)
+        testing.add_zone(board, "GND", "F.Cu", (0.5, 0.5, 39.5, 19.5))
+        testing.add_zone(board, "GND", "In1.Cu", (0.5, 0.5, 39.5, 19.5))
+
+        def lock(b):
+            for t in b.Tracks():
+                t.SetLocked(True)
+        testing._edit(board, lock)
+        b = pcbnew.LoadBoard(str(board))
+        pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+        self.assertGreater(freeroute.unrouted_count(b), 0)                # the two GND halves are apart
+        res = freeroute.run(b, self.tmp / "fr", ["In1.Cu"], passes=10, timeout=120)
+        pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+        self.assertEqual(freeroute.unrouted_count(b), 0, res["log"][-600:])
+        self.assertNotRegex((self.tmp / "fr" / "in.dsn").read_text(), r"\(plane GND \(polygon F\.Cu")
 
     def test_patch_dsn_restricts_nets_to_their_layers(self):           # final review I2
         out = self.tmp / "out.dsn"
