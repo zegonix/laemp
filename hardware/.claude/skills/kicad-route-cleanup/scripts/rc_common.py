@@ -343,21 +343,36 @@ def compress(pts):
     return out
 
 
+GRID_CELLS_MAX = 600000
+
+
+def grid_cells(A, B, span, grid=0.1, extent=None):
+    """Number of grid cells grid_route would allocate for this search (it gives up above GRID_CELLS_MAX)."""
+    xs = [p[0] for p in (extent or [])] + [A[0], B[0]]; ys = [p[1] for p in (extent or [])] + [A[1], B[1]]
+    m = 3.0 if extent else max(3.0, span / 2.0)
+    return (int((max(xs) - min(xs) + 2 * m) / grid) + 2) * (int((max(ys) - min(ys) + 2 * m) / grid) + 2)
+
+
 def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads=None, extent=None,
-               extra_obstacles=None):
+               extra_obstacles=None, neck_a=None, neck_b=None, neck_len=1.2):
     """Grid A* from A to B for net/netclass on layer at track width W (mm): 0/45/90-degree moves, turn penalty,
     no acute turns. span is the expected path length (limits the search). extent: extra points (e.g. the trace
     being replaced) to include in the search window (margin 3 mm around it; without it the margin is span/2).
     extra_obstacles: optional list of SHAPE_POLY_SET regions (keep-apart areas) the track must stay out of (applies on
     every layer; the track half-width is added). Returns the compressed, clearance-checked polyline
-    [A, ..., B] or None."""
+    [A, ..., B] or None.
+
+    neck_a / neck_b (mm, optional): the pad at A / B is narrower than W, so the track may leave it as a neck: the stub
+    from the pad centre to the first grid node is checked at that width and is at most neck_len long, the grid path is
+    still clear at W. With a neck the result is [A, first node, ..., last node, B] and its first / last segment is the
+    stub (it may have zero length); draw it at the neck width."""
     import heapq
     r = W / 2.0; own = ctx.class_clr(netclass)
     xs = [p[0] for p in (extent or [])] + [A[0], B[0]]; ys = [p[1] for p in (extent or [])] + [A[1], B[1]]
     m = 3.0 if extent else max(3.0, span / 2.0)          # no extent given: let the search detour around obstacles
     x0, y0, x1, y1 = min(xs) - m, min(ys) - m, max(xs) + m, max(ys) + m
     nx, ny = int((x1 - x0) / grid) + 2, int((y1 - y0) / grid) + 2
-    if nx * ny > 600000:
+    if nx * ny > GRID_CELLS_MAX:
         return None
     blocked = bytearray(nx * ny)
     pads, trks, kos = ctx.neighbours([(x0, y0), (x1, y1)], net, layer, r)
@@ -393,49 +408,62 @@ def grid_route(ctx, net, netclass, layer, A, B, W, grid=0.1, span=6.0, skip_pads
                                             any(seg_point_dist(a, c, (x, y)) < need for a, c in ctx.edge_segs)):
                 blocked[j * nx + i] = 1
 
-    def node_near(P0):
+    def node_near(P0, neck=None):
+        """[(stub length, i, j)]: without a neck the nearest free node whose stub is clear at W (one entry); with a
+        neck every free node within neck_len whose stub is clear at the neck width, nearest first (the nearest may
+        sit in a pocket the W-wide path cannot leave, e.g. between the pin rows of a SOT-23)."""
         ci, cj = int(round((P0[0] - x0) / grid)), int(round((P0[1] - y0) / grid))
-        best = None
-        for rad in range(0, 12):
+        found = []
+        rads = 12 if neck is None else max(12, int(neck_len / grid) + 1)
+        for rad in range(0, rads):
             for j in range(cj - rad, cj + rad + 1):
                 for i in range(ci - rad, ci + rad + 1):
                     if max(abs(i - ci), abs(j - cj)) != rad or not (0 <= i < nx and 0 <= j < ny) or blocked[j * nx + i]:
                         continue
                     q = (x0 + i * grid, y0 + j * grid)
-                    if ctx.path_clear([P0, q], net, netclass, layer, W, step=0.05, skip_pads=skip_pads):
-                        d = dist(P0, q)
-                        if best is None or d < best[0]:
-                            best = (d, i, j)
-            if best:
-                return best[1], best[2]
+                    if neck is not None and dist(P0, q) > neck_len + 1e-9:
+                        continue
+                    if ctx.path_clear([P0, q], net, netclass, layer, W if neck is None else neck, step=0.05,
+                                      skip_pads=skip_pads):
+                        found.append((dist(P0, q), i, j))
+            if found and neck is None:
+                return [min(found)]
+        return sorted(found)
+    necked = neck_a is not None or neck_b is not None
+    ss, es = node_near(A, neck_a), node_near(B, neck_b)
+    if not ss or not es:
         return None
-    s, e = node_near(A), node_near(B)
-    if not s or not e:
-        return None
-    si, sj = s; ei, ej = e
+    ei, ej = es[0][1], es[0][2]
+    goals = {(i, j): d for d, i, j in es}
     turn_cost = (0.0, 0.15, 0.5, 9e9, 9e9)               # 0, 45, 90 degrees; 135/180 forbidden
 
     def h(i, j):
         dx, dy = abs(i - ei), abs(j - ej)
         return grid * (max(dx, dy) + (2 ** 0.5 - 1) * min(dx, dy))
-    start = (si, sj, -1)
-    gs = {start: 0.0}; prev = {}
-    heap = [(h(si, sj), 0.0, start)]
-    limit = max(1.6 * span, span + 5.0) + 2.0
+    starts = {(i, j, -1) for _d, i, j in ss}
+    gs, prev, heap = {}, {}, []
+    for d0, si, sj in ss:                                # one start without a neck; every stub node with one
+        d0 = d0 if necked else 0.0                       # (no neck: exactly the search it always was)
+        gs[(si, sj, -1)] = d0
+        heap.append((d0 + h(si, sj), d0, (si, sj, -1)))
+    heapq.heapify(heap)
+    limit = max(1.6 * span, span + 5.0) + 2.0 + (2 * neck_len if necked else 0.0)
     expanded = 0
     while heap:
         f_, gc, st = heapq.heappop(heap)
         i, j, d = st
         if gc > gs.get(st, 9e9) + 1e-9:
             continue
-        if (i, j) == (ei, ej):
+        if (i, j) in goals and (necked or (i, j) == (ei, ej)):
             path = []
-            while st in prev or st == start:
+            while True:
                 path.append((x0 + st[0] * grid, y0 + st[1] * grid))
-                if st == start:
+                if st in starts:
                     break
                 st = prev[st]
             path.reverse()
+            if necked:                                   # keep the stub vertices: the width changes there
+                return [A] + compress(path) + [B]
             return compress([A] + path + [B])
         expanded += 1
         if expanded > 400000 or f_ > limit:
