@@ -188,3 +188,47 @@ def boost_fixture(tmp, layers=2):
     out = Path(tmp) / "proj" / "boost_schematic.json"
     out.write_text(json.dumps(sch, indent=2), encoding="utf-8")
     return board, out
+
+
+# ---- pcbnew SWIG hazard probe ------------------------------------------------------------------------------------
+# KiCad 10: BOARD.Remove(item) hands the C++ item to its Python wrapper (thisown=1); when that wrapper is garbage-
+# collected, pcbnew's SWIG type table is corrupted for the whole process (wrappers come back as bare SwigPyObject,
+# LoadBoard included). It shows reliably only in a fresh process (it did not show inside the unittest processes,
+# which had already loaded and saved boards), so the probe runs the code under test in a new KiCad python.
+_SWIG_PROBE = r'''
+import gc, sys
+sys.dont_write_bytecode = True
+board_path = sys.argv[1]
+sys.path[:0] = sys.argv[2:]
+import pcbnew as pn
+board = pn.LoadBoard(board_path)
+exec(compile(sys.stdin.read(), "<probe body>", "exec"))
+for _name in [n for n in list(globals()) if not n.startswith("_") and n not in ("gc", "sys", "pn", "board", "board_path")]:
+    del globals()[_name]
+gc.collect()
+try:
+    _fps = list(board.GetFootprints())
+    _bad = sum(1 for f in _fps if not hasattr(f, "GetReference"))
+except TypeError:
+    _fps, _bad = [], -1
+try:
+    _again = type(pn.LoadBoard(board_path)).__name__
+except Exception as e:
+    _again = type(e).__name__
+print("SWIGPROBE %d %d %s" % (len(_fps), _bad, _again))
+'''
+
+
+def swig_probe(board_path, body, paths=()):
+    """Run `body` (Python source; `pn` and `board` = pn.LoadBoard(board_path) are defined) in a new KiCad python with
+    `paths` prepended to sys.path, drop every name it made, garbage-collect, and report whether pcbnew still hands
+    back typed wrappers. Returns (footprints, untyped, reload_type): untyped is -1 when GetFootprints() itself came
+    back untyped; reload_type is the class name of a second LoadBoard() ("BOARD" when healthy)."""
+    import subprocess
+    r = subprocess.run([sys.executable, "-I", "-B", "-W", "ignore", "-c", _SWIG_PROBE, str(board_path)] +
+                       [str(p) for p in paths], input=body, capture_output=True, text=True, timeout=300)
+    for line in r.stdout.splitlines():
+        if line.startswith("SWIGPROBE "):
+            n, bad, again = line.split()[1:4]
+            return int(n), int(bad), again
+    raise RuntimeError("swig probe failed (exit %s):\n%s\n%s" % (r.returncode, r.stdout[-2000:], r.stderr[-2000:]))
