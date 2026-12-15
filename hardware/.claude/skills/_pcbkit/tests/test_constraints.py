@@ -148,6 +148,23 @@ class ConstraintTests(unittest.TestCase):
         self.assertIn("U1.33", errs)
         self.assertIn("U1.44", errs)
 
+    def test_keep_near_pad_set_roundtrip_and_validation(self):              # R21 follow-up
+        pads = {"U1": {"1", "2", "3", "9"}, "C1": {"1", "2"}, "D1": {"1", "2"}, "C2": {"1", "2"}}
+        c = sample_constraints()
+        save_constraints(c, self.tmp / "old.yaml")
+        self.assertNotIn("to_pads", (self.tmp / "old.yaml").read_text(encoding="utf-8"))   # single-pad shape unchanged
+        self.assertEqual(c.keep_near[0].target_pads(), ["3"])
+        c.keep_near[0].to_pads = ["3", "9"]
+        save_constraints(c, self.tmp / "c.yaml")
+        back = load_constraints(self.tmp / "c.yaml")
+        self.assertEqual(back, c)
+        self.assertEqual((back.keep_near[0].target_pads(), back.keep_near[0].target_label()), (["3", "9"], "U1.3/9"))
+        self.assertEqual(validate(back, ALL_REFS, ALL_NETS, pads), [])
+        back.keep_near[0].to_pads = ["3", "55"]
+        self.assertTrue(any("U1.55" in e for e in validate(back, ALL_REFS, ALL_NETS, pads)))
+        back.keep_near[0].to_pads = "3"
+        self.assertTrue(any("keep_near[0].to_pads must be a list" in e for e in validate(back, ALL_REFS, ALL_NETS)))
+
     def test_tbd_lists_nets_without_current(self):
         c = sample_constraints(); c.nets[0].current_a = None
         self.assertEqual(c.tbd, ["VIN", "FB"])

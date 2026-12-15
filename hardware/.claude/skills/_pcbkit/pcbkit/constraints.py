@@ -49,11 +49,23 @@ class NetRule:
 
 @dataclass
 class KeepNear:
+    """`ref` within `max_mm` of a pad of `to_ref`. `to_pads` (optional) is a target pad set, e.g. every VIN pad of a
+    regulator: the distance is then measured to the nearest of them, and `to_pad` is its first entry (kept so a rule
+    always names one pad). Without `to_pads` the target is `to_pad` alone."""
     ref: str
     to_ref: str
     to_pad: str
     max_mm: float
     source: Optional[Source]
+    to_pads: Optional[List[str]] = None
+
+    def target_pads(self):
+        """Pad numbers (str) the distance is measured to: `to_pads` when given, else [`to_pad`]."""
+        return [str(p) for p in self.to_pads] if self.to_pads else [str(self.to_pad)]
+
+    def target_label(self):
+        """'U1.10' or, for a pad set, 'U1.9/10/11/12'."""
+        return "%s.%s" % (self.to_ref, "/".join(self.target_pads()))
 
 
 @dataclass
@@ -133,6 +145,9 @@ def _plain(value):
 
 def save_constraints(c, path):
     data = _plain(asdict(c))
+    for k in data.get("keep_near") or []:
+        if k.get("to_pads") is None:
+            k.pop("to_pads", None)                  # single-pad rules keep their old shape in the file
     Path(path).write_text(
         yaml.safe_dump(data, sort_keys=False, default_flow_style=False, allow_unicode=True),
         encoding="utf-8")
@@ -160,8 +175,8 @@ def load_constraints(path):
     return Constraints(**kwargs)
 
 
-_NULLABLE = {"current_a", "layers_allowed", "side", "sw_net"}
-_LIST_FIELDS = {"members", "pads", "feeds_blocks", "layers", "forbidden_netclasses"}
+_NULLABLE = {"current_a", "layers_allowed", "side", "sw_net", "to_pads"}
+_LIST_FIELDS = {"members", "pads", "feeds_blocks", "layers", "forbidden_netclasses", "to_pads"}
 
 
 def _lst(v):
@@ -171,7 +186,8 @@ def _lst(v):
 def validate(c, board_refs, board_nets, board_pads=None):
     """Return error strings; empty list means valid. Never raises on a loaded file.
 
-    board_pads: optional {ref: set of pad numbers}; when given, the pads named by loops, keep_near.to_pad and heat.pad
+    board_pads: optional {ref: set of pad numbers}; when given, the pads named by loops, keep_near.to_pad / to_pads and
+    heat.pad
     must exist on the board (a stale pad is named as REF.PAD)."""
     errs = []
 
@@ -254,6 +270,9 @@ def validate(c, board_refs, board_nets, board_pads=None):
         ref(w, k.ref)
         ref(w, k.to_ref)
         pad(w, k.to_ref, k.to_pad)
+        for p in _lst(k.to_pads):
+            if str(p) != str(k.to_pad):
+                pad(w, k.to_ref, p)
     for k in c.keep_apart:
         w = f"keep_apart {k.a} / {k.b}"
         src(w, k)
