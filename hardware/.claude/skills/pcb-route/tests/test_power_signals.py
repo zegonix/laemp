@@ -155,14 +155,28 @@ class PowerTests(unittest.TestCase):
             self.assertAlmostEqual(pcbnew.ToMM(t.GetWidth()), pmin, places=3)
             self.assertLessEqual(pcbnew.ToMM(t.GetLength()), netroute.NECK_MM + 1e-6)
             self.assertTrue(u1.HitTest(t.GetStart(), 0) or u1.HitTest(t.GetEnd(), 0))
+            # ... ending outside the pad: a neck ending on the pad is a pad-to-pad run to layout-gate, not a neck
+            self.assertFalse(u1.HitTest(t.GetStart(), 0) and u1.HitTest(t.GetEnd(), 0))
         self.assertTrue(_connected(ctx, "SW"))
+        self._gate_widths_pass(ctx, "SW")
+
+    def _gate_widths_pass(self, ctx, net):
+        """layout-gate's width check on the saved board finds nothing on `net`."""
+        import gatectx
+        from checks import widths
+        out = self.tmp / "gated.kicad_pcb"
+        ctx.save(str(out))
+        pro = Path(ctx.b.GetFileName()).with_suffix(".kicad_pro")
+        out.with_suffix(".kicad_pro").write_bytes(pro.read_bytes())
+        r = widths.check_min_width(gatectx.GateCtx(out), _fx.cons())
+        self.assertEqual([o for o in r.offenders if o.what == net], [])
 
     def test_neck_narrower_than_the_pad_when_the_pad_width_does_not_fit(self):     # laemp U2.4 -> D1.2 (WSON-6)
         board = testing.make_board(self.tmp, (30.0, 20.0), 2, {"Power": {"track_width": 0.8, "nets": ["SW"]}})
         son = ("Package_SON", "WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm")
         testing.add_fp(board, "U1", *son, (10, 10), nets={"1": "X1", "2": "X2", "3": "GND", "4": "SW", "5": "X5",
                                                           "6": "X6", "7": "GND"})
-        testing.add_fp(board, "D1", "Diode_SMD", "D_SOD-123F", (13.2, 9.25), nets={"1": "Y", "2": "SW"})
+        testing.add_fp(board, "D1", "Diode_SMD", "D_SOD-123F", (13.75, 9.25), nets={"1": "Y", "2": "SW"})   # as laemp
         ctx = rc_common.Ctx(str(board))
         import netroute
         u1, d1 = self._pads(ctx, ("U1", "4"), ("D1", "2"))
@@ -177,6 +191,7 @@ class PowerTests(unittest.TestCase):
         neck = [t for t in sw if pcbnew.ToMM(t.GetWidth()) < 0.8 - 1e-6]
         self.assertTrue(neck and all(pcbnew.ToMM(t.GetWidth()) < pmin and pcbnew.ToMM(t.GetLength()) <= 1.2 + 1e-6
                                      for t in neck))
+        self._gate_widths_pass(ctx, "SW")
 
     def test_neck_leaves_a_middle_pin_away_from_the_pocket(self):     # laemp U5.2 (SOT-23-6 middle pin) -> L1.1
         # the laemp U5 neighbourhood (bottom side), moved by (-100, -95); L1 stands in for the custom NPI105C inductor
@@ -200,6 +215,32 @@ class PowerTests(unittest.TestCase):
         uf = netroute.components(ctx, "SW", [u5, l1])
         self.assertEqual(uf.find(0), uf.find(1))
         self.assertIn(0.8, {round(pcbnew.ToMM(t.GetWidth()), 3) for t in _fx.tracks_of(ctx, "SW")})
+        self._gate_widths_pass(ctx, "SW")
+
+    def test_two_legs_from_one_fine_pitch_pad_pass_the_gate(self):    # laemp U5.2 -> L1.1 and U5.2 -> C2.2
+        board = testing.make_board(self.tmp, (30.0, 20.0), 2, {"Power": {"track_width": 0.8, "nets": ["SW"]}})
+        qfn = ("Package_DFN_QFN", "QFN-16-1EP_3x3mm_P0.5mm_EP1.7x1.7mm")
+        testing.add_fp(board, "U1", *qfn, (15, 10), nets={"1": "SW", "2": "X2", "16": "X16", "17": "GND"})
+        testing.add_fp(board, "R1", *R06, (9.0, 7.5), nets={"2": "SW", "1": "Z1"})
+        testing.add_fp(board, "R2", *R06, (9.0, 12.0), nets={"2": "SW", "1": "Z2"})
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        u1, r1, r2 = self._pads(ctx, ("U1", "1"), ("R1", "2"), ("R2", "2"))
+        for target in (r1, r2):                              # both legs start at the 0.25 mm wide U1.1
+            ok, why = netroute.route_leg(ctx, "SW", u1, target, [pcbnew.F_Cu], 0.8)
+            self.assertTrue(ok, why)
+        self._gate_widths_pass(ctx, "SW")
+
+    def test_neck_to_neck_leg_keeps_a_body(self):                    # laemp U1.2 -> U1.3 (adjacent SW pins)
+        board = testing.make_board(self.tmp, (30.0, 20.0), 2, {"Power": {"track_width": 0.8, "nets": ["SW"]}})
+        qfn = ("Package_DFN_QFN", "QFN-16-1EP_3x3mm_P0.5mm_EP1.7x1.7mm")
+        testing.add_fp(board, "U1", *qfn, (15, 10), nets={"1": "SW", "2": "SW", "3": "X3", "16": "X16", "17": "GND"})
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        u1, u2 = self._pads(ctx, ("U1", "1"), ("U1", "2"))
+        ok, why = netroute.route_leg(ctx, "SW", u1, u2, [pcbnew.F_Cu], 0.8)
+        self.assertTrue(ok, why)
+        self._gate_widths_pass(ctx, "SW")                    # two necks meeting at one node are a thin run
 
     def test_leg_falls_back_to_the_net_own_width(self):
         board = testing.make_board(self.tmp, (30.0, 20.0), 2, None)
