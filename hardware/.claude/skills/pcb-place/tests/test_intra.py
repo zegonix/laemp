@@ -118,6 +118,25 @@ class IntraTest(unittest.TestCase):
         poses = intra.place_block(self.b, u1_block(), [u1_loop()], near, None, [])
         self.assertEqual(poses.unmet, [])
 
+    def test_loop_part_meets_its_own_keep_near_rule(self):             # ruling R23 (laemp C13 in U1_loop)
+        near = [KeepNear("C2", "U1", "2", 3.0, SRC)]                       # C2 (a loop pad) near U1 GND
+        weights = intra.SHORTFALL_WEIGHT, intra.PERIMETER_WEIGHT
+        try:
+            intra.SHORTFALL_WEIGHT, intra.PERIMETER_WEIGHT = 0.0, 0.0       # area only: the old step-2 cost
+            old = intra.place_block(self.b, u1_block(), [u1_loop()], near, None, [])
+        finally:
+            intra.SHORTFALL_WEIGHT, intra.PERIMETER_WEIGHT = weights
+        self.assertEqual([u[0] for u in old.unmet], ["C2"])                # collinear pose ~7.5 mm out, area ~0
+        self.assertGreater(old.unmet[0][3], 3.0)
+        poses = intra.place_block(self.b, u1_block(), [u1_loop()], near, None, [])
+        self.assertEqual(poses.unmet, [])
+        fps = {f.GetReference(): f for f in self.b.GetFootprints()}
+        pts = []
+        for r, n in u1_loop().pads:                                        # the loop still meets its area limit
+            x, y, rot = poses[r]
+            pts += [(px + x, py + y) for num, _net, px, py in geom.local_model(fps[r], rot)[1] if num == n]
+        self.assertLessEqual(intra._area(pts), u1_loop().max_area_mm2)
+
     def test_keep_near_pad_set(self):                                   # R21 follow-up
         one = intra.place_block(self.b, u1_block(), [u1_loop()], [KeepNear("C3", "U1", "5", 2.0, SRC, ["5"])], None, [])
         self.assertEqual(one, self.poses)                                  # a one-pad set is the old single-pad rule

@@ -61,7 +61,8 @@ the rule.
 ## How it decides
 
 - **Inside a block** (`intra.py`): anchor first, then the parts of each switching loop in loop order (minimising the
-  pad-centre polygon area, a figure-eight counted as the sum of its lobes, the same measure as the gate), then
+  pad-centre polygon area, a figure-eight counted as the sum of its lobes, the same measure as the gate, plus 100 mm2
+  per mm a loop part misses its own keep-near rule and 0.01 x the loop perimeter as a tie-break), then
   keep-near parts (decoupling, feedback; a rule with a `to_pads` set, e.g. all VIN pads, is optimised to the nearest
   of them and "keep-near unmet" names that pad), then the rest by shortest connection length. Each part is searched on a
   0.25 mm grid within 8 mm of where it belongs; only if nothing fits there is the search widened to 12 mm, then

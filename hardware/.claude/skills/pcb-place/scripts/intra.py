@@ -15,6 +15,8 @@ SEARCH_MM = 8.0
 WIDER_MM = (12.0, 16.0)           # tried in turn, only when nothing fits within SEARCH_MM
 ROTATIONS = (0, 90, 180, 270)
 CONN_WEIGHT = 0.2
+SHORTFALL_WEIGHT = 100.0          # mm2 of loop area per mm a loop part misses its own keep-near rule
+PERIMETER_WEIGHT = 0.01           # loop-perimeter tie-break: near-equal areas prefer the compact pose
 MARGIN_MM = 1.0
 
 
@@ -55,6 +57,25 @@ for _r_in, _r_out in zip((-1.0, SEARCH_MM) + WIDER_MM[:-1], (SEARCH_MM,) + WIDER
 def _area(pts):
     """Loop area: the union of the polygon's lobes (a figure-eight counts both lobes, never their difference)."""
     return polygon_area(pts) if len(pts) >= 3 else 0.0
+
+
+def _perimeter(pts):
+    """Length of the closed pad-centre polygon (0 for fewer than two points)."""
+    if len(pts) < 2:
+        return 0.0
+    return sum(math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) for i in range(len(pts)))
+
+
+def _set_dist(pads, x, y, s):
+    """Keep-near distance of a candidate (`pads` local, placed at x, y) to a target pad set s = [(xy, net)]: from the
+    candidate's pads on the target pad's net (all its pads when none shares it) to the nearest pad of the set; the
+    gate measures the same way (checks.proximity.keep_near_pads)."""
+    best = None
+    for t, tn in s:
+        ds = [math.hypot(px + x - t[0], py + y - t[1]) for _n, net, px, py in pads if tn and net == tn]
+        ds = ds or [math.hypot(px + x - t[0], py + y - t[1]) for _n, _net, px, py in pads]
+        best = min(ds) if best is None else min(best, min(ds))
+    return best
 
 
 class _Placer:
@@ -192,7 +213,26 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                                      % (k.to_ref, k.ref, block.id), block.id, [k.ref])
             p.add_external(k.to_ref)
 
-    # 2. loop parts, in loop order
+    by_ref = {}                                       # keep-near rules per part of this block
+    for k in near:
+        if k.ref in members:
+            by_ref.setdefault(k.ref, []).append(k)
+
+    def target_sets(rules):
+        """Per rule: (max_mm, [(target pad xy, its net)]) over the rule's placed target pads; rules whose target
+        pads are not placed yet are left out."""
+        out = []
+        for k in rules:
+            s = [(p.pad_xy(k.to_ref, n), next((net for r, nn, net, _x, _y in p.pads if (r, nn) == (k.to_ref, n)), ""))
+                 for n in k.target_pads()]
+            s = [(t, tn) for t, tn in s if t is not None]
+            if s:
+                out.append((k.max_mm, s))
+        return out
+
+    # 2. loop parts, in loop order. Cost: loop area + 100 mm2 per mm a part's own keep-near rule is missed (the
+    # pad-centre area is blind to distance: a collinear pose scores ~0 however far out a cap sits, laemp C13, ruling
+    # R23) + 0.01 x the loop perimeter as a tie-break towards the compact pose + the connection-length term
     for loop in loops:
         for idx, (ref, _num) in enumerate(loop.pads):
             if ref in p.poses or ref not in members:
@@ -205,7 +245,9 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
             if center is None:
                 center = p.poses[block.anchor][:2]
 
-            def cost(pads, x, y, loop=loop, ref=ref):
+            kn = target_sets(by_ref.get(ref, []))
+
+            def cost(pads, x, y, loop=loop, ref=ref, kn=kn):
                 poly = []
                 for r, n in loop.pads:
                     if r == ref:
@@ -214,15 +256,14 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                         xy = p.pad_xy(r, n)
                         if xy is not None:
                             poly.append(xy)
-                return _area(poly) + CONN_WEIGHT * p.conn_len(pads, x, y)
+                c = _area(poly) + PERIMETER_WEIGHT * _perimeter(poly) + CONN_WEIGHT * p.conn_len(pads, x, y)
+                for mx, s in kn:
+                    c += SHORTFALL_WEIGHT * max(0.0, _set_dist(pads, x, y, s) - mx)
+                return c
 
             p.put(ref, center, cost)
 
     # 3. keep-near parts (a part may carry several rules; its target must already be placed)
-    by_ref = {}
-    for k in near:
-        if k.ref in members:
-            by_ref.setdefault(k.ref, []).append(k)
     pending = [r for r in p.members if r in by_ref and r not in p.poses]
     while pending:
         ready = [r for r in pending if all(k.to_ref in p.poses or k.to_ref in p.external for k in by_ref[r])]
@@ -241,15 +282,7 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                 for k, s in zip(rules, sets)]
 
         def cost(pads, x, y, sets=sets):
-            total = 0.0
-            for s in sets:
-                best = None
-                for t, tn in s:
-                    ds = [math.hypot(px + x - t[0], py + y - t[1]) for _n, net, px, py in pads if tn and net == tn]
-                    ds = ds or [math.hypot(px + x - t[0], py + y - t[1]) for _n, _net, px, py in pads]
-                    best = min(ds) if best is None else min(best, min(ds))
-                total += best
-            return total
+            return sum(_set_dist(pads, x, y, s) for s in sets)
 
         p.put(ref, sets[0][0][0], cost)
         pending.remove(ref)
