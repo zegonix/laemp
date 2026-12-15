@@ -20,6 +20,7 @@ import pcbnew as pn  # noqa: E402
 from pcbkit import config, drc  # noqa: E402
 
 NOISE = re.compile(r"memory leak|image handler")
+PROGRESS = re.compile(r"pass #\d+|stagnation|fallback", re.I)   # Freerouting's per-pass and give-up lines
 DEFAULT_TIMEOUT_S = 900
 DANGLING = ("track_dangling", "via_dangling")
 POS_TOL_MM = 0.05
@@ -191,12 +192,19 @@ def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S, net_lay
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as e:
         kill_tree(proc.pid)
+        out = err = ""
         try:
-            proc.communicate(timeout=30)
+            out, err = proc.communicate(timeout=30)       # what it printed before the kill: passes, unrouted counts
         except subprocess.TimeoutExpired:
             proc.kill()
-        raise RuntimeError("Freerouting timed out after %s s (process tree killed)" % timeout) from e
+        log = _filtered(out, err)
+        (work / "freerouting.log").write_text(log + "\n", encoding="utf-8")
+        last = [l for l in log.splitlines() if PROGRESS.search(l)][-1:]
+        raise RuntimeError("Freerouting timed out after %s s (process tree killed); log: %s%s"
+                           % (timeout, work / "freerouting.log",
+                              "; last progress: " + last[0].strip()[-200:] if last else "")) from e
     log = _filtered(out, err)
+    (work / "freerouting.log").write_text(log + "\n", encoding="utf-8")
     if not ses.is_file():
         raise RuntimeError("Freerouting wrote no session file (exit %s): %s" % (proc.returncode, log[-800:]))
     if not pn.ImportSpecctraSES(board, str(ses)):

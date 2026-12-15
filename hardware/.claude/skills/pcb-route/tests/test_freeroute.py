@@ -182,7 +182,8 @@ class FreerouteTests(unittest.TestCase):
                 self.n += 1
                 if self.n == 1:
                     raise subprocess.TimeoutExpired("freerouting", timeout)
-                return "", ""
+                return ("Auto-routing pass #21 was completed in 22.76 seconds (19 unrouted)\n"
+                        "Routing fallback: stopped at stagnation with 18 unrouted\n"), ""
 
             def kill(self):
                 calls.append("kill")
@@ -193,7 +194,7 @@ class FreerouteTests(unittest.TestCase):
         freeroute.subprocess.Popen = Hung
         freeroute.subprocess.run = lambda cmd, **k: calls.append(cmd)
         try:
-            with self.assertRaisesRegex(RuntimeError, "timed out after 3 s"):
+            with self.assertRaisesRegex(RuntimeError, "timed out after 3 s") as cm:
                 freeroute.run(pcbnew.LoadBoard(str(board)), self.tmp / "fr", [], timeout=3)
         finally:
             freeroute.subprocess.Popen, freeroute.subprocess.run = real_popen, real_run
@@ -202,6 +203,10 @@ class FreerouteTests(unittest.TestCase):
             else:
                 os.environ["PCBKIT_FREEROUTING"] = old
         self.assertIn(["taskkill", "/T", "/F", "/PID", "4242"], calls)
+        # what Freerouting printed before the kill is kept (ruling R24: per-pass numbers instead of a bare timeout)
+        log = (self.tmp / "fr" / "freerouting.log").read_text(encoding="utf-8")
+        self.assertIn("pass #21", log)
+        self.assertIn("stagnation with 18 unrouted", str(cm.exception))
 
     def _board_with_stubs(self):
         board, _ = testing.boost_fixture(self.tmp, layers=4)
