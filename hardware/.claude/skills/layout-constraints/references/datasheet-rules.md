@@ -10,7 +10,7 @@ A YAML list (or a mapping with a `rules:` list). Every entry has `kind` and `sou
 
 | kind | fields | effect |
 |---|---|---|
-| `keep_near` | `ref`, `to_ref`, `to_pad`, `max_mm` | cap/part pad-centre within `max_mm` of a pad; replaces the heuristic rule for the same `ref` -> `to_ref` |
+| `keep_near` | `ref`, `to_ref`, `to_pad`, `max_mm` | cap/part pad-centre within `max_mm` of one pad; replaces the heuristic rule for the same `ref` -> `to_ref` (also its supply pad set and bulk-cap limit) |
 | `keep_apart` | `a`, `b`, `min_mm` (`a`/`b` = ref or `net:<name>`) | minimum distance; replaces the heuristic rule for the same pair |
 | `loop_target` | `block` (anchor ref), `max_area_mm2` and/or `max_sw_len_mm` | tightens the block's hot loop |
 | `heat_copper` | `ref`, `pad`, `min_area_mm2`, `vias` | copper area and via count for a thermal pad |

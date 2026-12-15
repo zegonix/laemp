@@ -94,6 +94,15 @@ def board_stack(board_path, copper_layers):
     return {n: (from_text.get(n) or base.get(n, INNER_UM)) for n in names}
 
 
+def body_mm(fp):
+    """Longer side (mm) of the footprint's courtyard bounding box; the footprint's bounding box (no text) when it has
+    no courtyard."""
+    lay = pn.B_CrtYd if fp.GetLayer() == pn.B_Cu else pn.F_CrtYd
+    cy = fp.GetCourtyard(lay)
+    bb = cy.BBox() if cy.OutlineCount() else fp.GetBoundingBox(False)
+    return round(max(pn.ToMM(bb.GetWidth()), pn.ToMM(bb.GetHeight())), 3)
+
+
 class BoardInfo:
     def __init__(self, path):
         self.path = Path(path)
@@ -107,6 +116,7 @@ class BoardInfo:
                        if p.GetNetname()}
         self.copper = [b.GetLayerName(i) for i in b.GetEnabledLayers().CuStack()]
         self.stack = board_stack(self.path, self.copper)
+        self.bodies = {f.GetReference(): body_mm(f) for f in fps}       # bulk-cap keep-near limits
 
     def pad_ok(self, ref, pad):
         return str(pad) in self._pads.get(ref, ())
@@ -213,8 +223,8 @@ def net_dependencies(sch, nm, c, pours, currents):
             if lp.sw_net == a:
                 add(a, "loop %s sw_net" % lp.id)
         for k in c.keep_near:
-            if (k.to_ref, str(k.to_pad)) in pins:
-                add(a, "keep-near %s -> %s.%s" % (k.ref, k.to_ref, k.to_pad))
+            if any((k.to_ref, p) in pins for p in k.target_pads()):
+                add(a, "keep-near %s -> %s" % (k.ref, k.target_label()))
         if a in {p.net for p in pours}:
             add(a, "pour %s" % a)
     return deps
@@ -306,7 +316,7 @@ def build(board, sch, layout_dir):
     loops = [lp for lp in loops if lp.block not in user_blocks] + list(user_loops)   # the user's loop wins
     not_switching = {k for k, v in kinds.items() if v not in ("buck", "boost")}
     unknown = loops_mod.loops_unknown(blocks, loops, sch, not_switching)
-    near, apart = proximity.rules(blocks, loops, sch, sensitive=rules["sensitive"])
+    near, apart = proximity.rules(blocks, loops, sch, sensitive=rules["sensitive"], bodies=board.bodies)
 
     currents = dict(rules["currents"])
     net_rules = [r for r in widths.net_rules(sch, board.stack, currents, netclass_widths(board.path, board.nets | set(currents)))
@@ -344,6 +354,8 @@ def summary(c, info):
     lines.append("TBD currents (net-class width used): " + (", ".join(c.tbd) or "none"))
     lines.append("Keep-near %d, keep-apart %d, pours %d, fixed %d"
                  % (len(c.keep_near), len(c.keep_apart), len(c.pours), len(c.fixed)))
+    lines += ["  keep-near %s -> %s <= %g mm (%s)" % (k.ref, k.target_label(), k.max_mm, k.source.ref if k.source else "")
+              for k in c.keep_near]
     lines.append("datasheet rules applied: %d, skipped: %d" % (len(info["applied"]), len(info["skipped"])))
     lines += ["  " + a for a in info["applied"]]
     lines += ["  SKIPPED " + s for s in info["skipped"]]

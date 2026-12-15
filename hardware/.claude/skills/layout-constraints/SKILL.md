@@ -65,8 +65,12 @@ generated `constraints.yaml`. A missing `board_rules.yaml` or `datasheet_rules.y
   harmless merges and unused unmatched nets are listed as notes at the end of the summary.
 - **Widths**: IPC-2221 for the thinnest copper the net may use, never below the net-class width; nets from 0.5 A up
   are limited to outer layers.
-- **Proximity**: decoupling caps 2.0 mm from the supply pad, feedback divider 3.0 mm from the FB pad, switching node
-  and inductor 5.0 mm from every MCU block and every ref in `sensitive:`.
+- **Proximity**: a decoupling cap is kept near the anchor's supply pads on its rail: the rule names them all
+  (`to_pads`, e.g. every VIN pad; `to_pad` is the first) and the nearest one counts. Per anchor and rail the smallest
+  capacitance (the HF bypass; unknown or equal values: the smallest body) keeps 2.0 mm; every other cap on that rail
+  is a bulk cap with 2.0 + 0.5 x the longer side of its courtyard bbox (source text "bulk cap: 2.0 + half its body").
+  Feedback divider 3.0 mm from the FB pad. Switching node and inductor 5.0 mm from every MCU block and every ref in
+  `sensitive:`. A datasheet `keep_near` for a ref still replaces the heuristic rule.
 - **Fixed**: `fixed:` from `board_rules.yaml` plus footprints already locked on the board.
 
 ## Gotchas
