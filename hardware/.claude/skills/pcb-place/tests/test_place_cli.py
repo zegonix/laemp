@@ -174,6 +174,30 @@ class PlaceCliTest(unittest.TestCase):
         self.assertRegex(md, r"\| loops \| .* \| NO \|")                   # the gate measures it at placement too
         self.assertRegex(md, r"\| U1\.boost \| U1 \| [0-9.]+ \| 30 \| [0-9.]+ \| 1 \| NO \|")
 
+    def test_cli_keep_apart_between_blocks_is_a_hard_limit(self):        # ruling R26
+        import inter
+        c = boost_constraints()
+        c.keep_apart = [KeepApart("L1", "U2", 6.0, SRC), KeepApart("net:SW", "U2", 7.0, SRC)]
+        cons.save_constraints(c, self.cfile)
+        old = inter.APART_WEIGHT
+        inter.APART_WEIGHT = 0.0                                          # the cost alone would let the pull win
+        try:
+            rc, out = run_place(self.board, self.cfile, self.work)
+        finally:
+            inter.APART_WEIGHT = old
+        self.assertIn(rc, (0, 1), out)
+        results = gate.run_gate(self.work / "proj" / "proj.kicad_pcb", c, [], "placement")
+        prox = next(r for r in results if r.name == "proximity")
+        self.assertEqual([o for o in prox.offenders if "~" in o.what], [])
+
+    def test_cli_keep_apart_that_cannot_be_met_exits_4_naming_the_pair(self):   # ruling R26
+        c = boost_constraints()
+        c.keep_apart = [KeepApart("U2", "J1", 60.0, SRC)]                  # J1 is locked; the board is 50 mm wide
+        cons.save_constraints(c, self.cfile)
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertEqual(rc, 4, out)
+        self.assertIn("block U2 has no legal place on the board: keep-apart U2 ~ J1 (min 60 mm) cannot be met", out)
+
     def test_cli_no_room_in_pinned_block_exits_4(self):
         board = testing.make_board(self.tmp / "corner", (6.0, 6.0))       # no room for L1 beside the locked U1
         testing.add_fp(board, "U1", "Package_TO_SOT_SMD", "SOT-23-6", (3, 3), nets={"1": "SW", "2": "GND"},

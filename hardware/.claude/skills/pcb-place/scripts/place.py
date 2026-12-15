@@ -173,6 +173,56 @@ class Plan:
         self.geom = None
 
 
+def _pieces(name, plans, fps):
+    """A keep-apart side as [(owner, [Rect])]: owner is the id of the unpinned block whose parts it covers (rects
+    relative to the block origin, from the in-block poses) or None (pinned block or a part that stays: board
+    coordinates). A ref is its courtyard rectangle; 'net:<name>' is a square round each of the net's pads, wide
+    enough to hold the pad at any rotation."""
+    where = {}
+    for pl in plans:
+        for ref, pose in pl.poses.items():
+            where[ref] = (None if pl.pinned else pl.blk.id, pose)
+
+    def pose_of(ref):
+        if ref in where:
+            return where[ref]
+        f = fps[ref]
+        return None, (pn.ToMM(f.GetPosition().x), pn.ToMM(f.GetPosition().y), f.GetOrientationDegrees())
+
+    out = {}
+    if name.startswith("net:"):
+        net = name[4:]
+        for ref, f in fps.items():
+            if not any(p.GetNetname() == net for p in f.Pads()):
+                continue
+            owner, (x, y, rot) = pose_of(ref)
+            for num, n, px, py in geom.local_model(f, rot)[1]:
+                if n != net:
+                    continue
+                s = f.FindPadByNumber(num).GetSize()
+                h = math.hypot(pn.ToMM(s.x), pn.ToMM(s.y)) / 2
+                out.setdefault(owner, []).append(geom.Rect(x + px - h, y + py - h, x + px + h, y + py + h))
+    elif name in fps:
+        owner, (x, y, rot) = pose_of(name)
+        r = geom.local_model(fps[name], rot)[0].moved(x, y) if name in where else geom.courtyard_rect(fps[name])
+        out[owner] = [r]
+    return list(out.items())
+
+
+def hard_apart(c, plans, fps):
+    """The keep-apart rules between parts of different blocks as inter.HardApart (ruling R26: a hard limit, not a
+    cost). Pieces of one rule inside the same block stay the in-block placer's concern; two fixed pieces are left to
+    the gate."""
+    out = []
+    for k in c.keep_apart:
+        for oa, ra in _pieces(k.a, plans, fps):
+            for ob, rb in _pieces(k.b, plans, fps):
+                if (oa is None and ob is None) or oa == ob:
+                    continue
+                out.append(inter.HardApart(oa, ra, ob, rb, float(k.min_mm), "%s ~ %s" % (k.a, k.b)))
+    return out
+
+
 def arrange(board, c, scratch, seed):
     """Run intra and inter placement on the in-memory `board`. Returns (final poses {ref: (x, y, rot)}, plans, block_of,
     ids of the keep-near rules enforced by intra, unmet keep-near [(ref, to_ref, pad, d, max)])."""
@@ -236,10 +286,14 @@ def arrange(board, c, scratch, seed):
             apart.append(cons.KeepApart(a, b, max(0.0, k.min_mm - KEEP_APART_BLOCK_SLACK_MM), k.source))
     pinned_anchors = {pl.blk.anchor for pl in plans if pl.pinned}
     obstacles = [_tagged_courtyard(f) for f in locked_fps if f.GetReference() not in pinned_anchors] + keepouts
+    hard = hard_apart(c, plans, fps)
     try:
         block_poses = inter.place_blocks([pl.geom for pl in plans], list(c.flow), area, obstacles,
-                                         apart, block_nets(c, fps, block_of), seed)
+                                         apart, block_nets(c, fps, block_of), seed, hard)
     except inter.NoFit as e:
+        if len(e.args) > 1:
+            raise Exit(4, "block %s has no legal place on the board: %s cannot be met (move or unlock the part it "
+                          "keeps away from, enlarge the board or loosen the rule)" % (e.args[0], e.args[1]))
         raise Exit(4, "block %s does not fit on the board (no room inside the outline for its rectangle)" % e.args[0])
 
     final = {}

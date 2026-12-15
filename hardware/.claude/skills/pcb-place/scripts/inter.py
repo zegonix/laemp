@@ -25,7 +25,23 @@ EPS = 1e-6
 
 
 class NoFit(Exception):
-    """A block has no legal place. args[0] is the block id."""
+    """A block has no legal place. args[0] is the block id; args[1], when present, names the keep-apart rule that
+    ruled out the places it would otherwise fit."""
+
+
+@dataclass
+class HardApart:
+    """A keep-apart between parts of two different blocks, a hard limit (ruling R26): every rectangle of side a stays
+    at least `min_mm` edge to edge from every rectangle of side b. A side owned by an unpinned block (`a_block` /
+    `b_block` its id) has rectangles relative to the block origin, like BlockGeom.rect; a side with block None is
+    fixed (pinned block, locked or unassigned part) and has board coordinates. The rectangles cover the real shapes
+    (courtyard, pads), so a pose that keeps the rectangles apart keeps the shapes apart."""
+    a_block: object
+    a_rects: list
+    b_block: object
+    b_rects: list
+    min_mm: float
+    label: str
 
 
 @dataclass
@@ -72,9 +88,11 @@ def _tup(r):
     return (r.x0, r.y0, r.x1, r.y1)
 
 
-def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1):
+def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1, hard=()):
     """Arrange the unpinned blocks. `nets[(a, b)]` is the (already weighted) connection count between blocks a and b
-    (either key order); `apart` rules name block ids and need `min_mm` edge-to-edge between the block rectangles.
+    (either key order); `apart` rules name block ids and need `min_mm` edge-to-edge between the block rectangles
+    (a cost). `hard`: HardApart rules, legal or not like an overlap, in the start search and in every move; a block
+    with no legal start because of one raises NoFit(block id, "keep-apart <label> (min <m> mm)").
     Obstacles are SHAPE_POLY_SETs (both sides) or (SHAPE_POLY_SET, sides) tuples; a block collides only with blocks
     and obstacles on a side it occupies (BlockGeom.sides; a block with a THT part occupies both).
     Returns {block id: (x, y, rotation)} for the unpinned blocks. Raises NoFit(block id) when a block has no legal
@@ -107,7 +125,42 @@ def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1):
         r = rr[i][rot]
         return (r[0] + x, r[1] + y, r[2] + x, r[3] + y)
 
-    def legal(state, i, x, y, rot):
+    # hard keep-apart rules per unpinned block: (my side's rects per rotation, other block index or None, the other
+    # side's rects (per rotation, or fixed board tuples), min mm, label)
+    hard_of = [[] for _ in free]
+    for h in hard:
+        ia = idx.get(h.a_block) if h.a_block is not None else None
+        ib = idx.get(h.b_block) if h.b_block is not None else None
+        if (ia is None and ib is None) or ia == ib:
+            continue
+
+        def side(i, rects):
+            if i is None:
+                return [_tup(r) for r in rects]
+            return {rot: [_tup(rotate_rect(r, rot)) for r in rects] for rot in ROTATIONS}
+        sa, sb = side(ia, h.a_rects), side(ib, h.b_rects)
+        if ia is not None:
+            hard_of[ia].append((sa, ib, sb, float(h.min_mm), h.label))
+        if ib is not None:
+            hard_of[ib].append((sb, ia, sa, float(h.min_mm), h.label))
+
+    def hard_broken(state, i, x, y, rot):
+        """Label of the first hard keep-apart the pose breaks (against fixed sides and placed blocks), or None."""
+        for mine, j, other, m, label in hard_of[i]:
+            if j is None:
+                theirs = other
+            elif state[j] is None:
+                continue
+            else:
+                jx, jy, jr = state[j]
+                theirs = [(r[0] + jx, r[1] + jy, r[2] + jx, r[3] + jy) for r in other[jr]]
+            for r in mine[rot]:
+                t = (r[0] + x, r[1] + y, r[2] + x, r[3] + y)
+                if any(rect_gap(t, o) < m - EPS for o in theirs):
+                    return label + " (min %g mm)" % m
+        return None
+
+    def legal(state, i, x, y, rot, why=None):
         r = rr[i][rot]
         t = (r[0] + x, r[1] + y, r[2] + x, r[3] + y)
         if not ar.inside(t):
@@ -119,6 +172,11 @@ def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1):
         for j, s in enumerate(state):
             if j != i and s is not None and si & sides[j] and _ov(t, placed(state, j)):
                 return False
+        broken = hard_broken(state, i, x, y, rot) if hard_of[i] else None
+        if broken:
+            if why is not None:
+                why[broken] = why.get(broken, 0) + 1
+            return False
         return True
 
     # initial state: largest block first, first fit scanning rows on the 0.5 mm grid
@@ -126,6 +184,7 @@ def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1):
     state = [None] * len(free)
     for i in order:
         done = False
+        why = {}
         for rot in (0, 90):
             r = rr[i][rot]
             xa = int(math.ceil((ar.x0 - r[0]) / GRID_MM - EPS))
@@ -134,7 +193,7 @@ def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1):
             yb = int(math.floor((ar.y1 - r[3]) / GRID_MM + EPS))
             for gy in range(ya, yb + 1):
                 for gx in range(xa, xb + 1):
-                    if legal(state, i, gx * GRID_MM, gy * GRID_MM, rot):
+                    if legal(state, i, gx * GRID_MM, gy * GRID_MM, rot, why):
                         state[i] = (gx * GRID_MM, gy * GRID_MM, rot)
                         done = True
                         break
@@ -143,6 +202,8 @@ def place_blocks(blocks, flow, area, obstacles, apart, nets, seed=1):
             if done:
                 break
         if not done:
+            if why:                                 # it would fit but for a keep-apart: name the rule
+                raise NoFit(free[i].id, "keep-apart " + max(sorted(why), key=why.get))
             raise NoFit(free[i].id)
 
     def centre(state, i, fixed_c):

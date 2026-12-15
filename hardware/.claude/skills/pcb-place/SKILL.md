@@ -81,9 +81,13 @@ the rule.
   board's own and those inside the footprints that stay put (a locked radio module's RF keepout reaches beyond its
   courtyard; a pad placed there can never be routed).
 - **Between blocks** (`inter.py`): simulated annealing (20 000 steps, 0.5 mm grid, seeded). Hard limits: inside the
-  outline deflated by the copper-to-edge clearance, no overlap with obstacles or other blocks. Cost: shared nets
-  between blocks times centre distance (power-rail nets x2, GND once per pair), 50 x keep-apart shortfall, 2 per
-  signal-flow inversion along X. If no legal start exists it fails with the block's name instead of overlapping.
+  outline deflated by the copper-to-edge clearance, no overlap with obstacles or other blocks, and every keep-apart
+  between parts of different blocks met (a part's courtyard rectangle, or a square round each pad of a `net:` side,
+  at least `min_mm` from the other side, measured on the in-block poses; a part that stays put counts with its real
+  position). Cost: shared nets between blocks times centre distance (power-rail nets x2, GND once per pair), 50 x
+  the block-rectangle keep-apart shortfall, 2 per signal-flow inversion along X. If no legal start exists it fails
+  (exit 4) with the block's name, and with the keep-apart pair when that rule is what rules the spots out, instead
+  of overlapping or breaking the rule. A keep-apart inside one block stays the in-block placer's and the gate's.
 - **Locked parts.** A locked anchor pins its block (its free members are placed around the real pose). A locked
   non-anchor member stays where it is and acts as an obstacle and as a keep-near target.
 - **Keep-near across blocks.** Rules whose target is in another, unlocked block are not given to the in-block placer;

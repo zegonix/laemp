@@ -70,6 +70,37 @@ def no_overlap(poses, geoms_=None, extra=()):
     return not any(inter._ov(rects[i], rects[j]) for i in range(len(rects)) for j in range(i))
 
 
+class HardApartTest(unittest.TestCase):                                   # ruling R26 (laemp U1 block next to A1)
+    # a switcher block SW (its inductor L at the block's right edge) and a pinned MCU block; 80 shared nets pull SW
+    # towards the MCU harder than 50 x the keep-apart shortfall pushes it away
+    SWB = BlockGeom("SW", geom.Rect(-4, -3, 4, 3), False, (0.0, 0.0, 0.0))
+    MCU = BlockGeom("MCU", geom.Rect(24, 10, 36, 20), True, (30.0, 15.0, 0.0))
+    L_LOCAL = geom.Rect(1.5, -1.5, 3.5, 1.5)                               # the inductor's courtyard in the block
+    MCU_PART = geom.Rect(25, 11, 35, 19)                                   # the module's courtyard (fixed)
+    NETS = {("SW", "MCU"): 80}
+
+    def _gap(self, poses):
+        x, y, rot = poses["SW"]
+        r = inter.rotate_rect(self.L_LOCAL, rot).moved(x, y)
+        return inter.rect_gap((r.x0, r.y0, r.x1, r.y1), (self.MCU_PART.x0, self.MCU_PART.y0, self.MCU_PART.x1,
+                                                         self.MCU_PART.y1))
+
+    def test_switcher_stays_out_against_a_strong_pull(self):
+        soft = [KeepApart("SW", "MCU", 3.0, SRC)]                          # the old block-level cost rule
+        old = inter.place_blocks([self.SWB, self.MCU], ["SW", "MCU"], AREA, [], soft, self.NETS)
+        self.assertLess(self._gap(old), 5.0)                               # the pull wins: L within the minimum
+        hard = [inter.HardApart("SW", [self.L_LOCAL], None, [self.MCU_PART], 5.0, "L1 ~ A1")]
+        new = inter.place_blocks([self.SWB, self.MCU], ["SW", "MCU"], AREA, [], soft, self.NETS, hard=hard)
+        self.assertGreaterEqual(self._gap(new), 5.0 - 1e-6)
+        self.assertLess(self._gap(new), 7.0)                                # still pulled as close as allowed
+
+    def test_no_legal_start_names_the_pair(self):
+        hard = [inter.HardApart("SW", [self.L_LOCAL], None, [geom.Rect(-5, -5, 45, 35)], 1.0, "L1 ~ A1")]
+        with self.assertRaises(inter.NoFit) as cm:
+            inter.place_blocks([self.SWB], ["SW"], AREA, [], [], {}, hard=hard)
+        self.assertEqual(cm.exception.args[:2], ("SW", "keep-apart L1 ~ A1 (min 1 mm)"))
+
+
 class InterTest(unittest.TestCase):
     def test_blocks_inside_and_apart(self):
         poses = inter.place_blocks(geoms(), FLOW, AREA, [], APART, NETS)
