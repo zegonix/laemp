@@ -234,6 +234,43 @@ class PlaceCliTest(unittest.TestCase):
         for f in b.GetFootprints():
             self.assertFalse(geom.overlaps(geom.courtyard_rect(f), keep), f.GetReference())
 
+    def test_cli_rule_area_of_a_locked_footprint_is_an_obstacle(self):    # laemp: parts inside the Pico's RF keepout
+        # same spot as above, but the no-tracks area belongs to the locked J1 footprint (like a module's RF keepout),
+        # which BOARD.Zones() does not list
+        rc0, out0 = run_place(self.board, self.cfile, self.tmp / "probe")
+        self.assertEqual(rc0, 0, out0)
+        probe = {f.GetReference(): f for f in pn.LoadBoard(str(self.tmp / "probe" / "proj" / "proj.kicad_pcb"))
+                 .GetFootprints()}
+        spot = geom.courtyard_rect(probe["U1"])
+        for r in ("L1", "D1", "C2"):
+            spot = spot.union(geom.courtyard_rect(probe[r]))
+        rect = (spot.x0, spot.y0, spot.x1, spot.y1)
+
+        def go(b):
+            j1 = next(f for f in b.GetFootprints() if f.GetReference() == "J1")
+            z = pn.ZONE(j1)
+            ls = pn.LSET()
+            ls.AddLayer(pn.F_Cu)
+            ls.AddLayer(pn.B_Cu)
+            z.SetLayerSet(ls)
+            ol = pn.SHAPE_LINE_CHAIN()
+            for x, y in ((rect[0], rect[1]), (rect[2], rect[1]), (rect[2], rect[3]), (rect[0], rect[3])):
+                ol.Append(testing._vec(x, y))
+            ol.SetClosed(True)
+            z.Outline().AddOutline(ol)
+            z.SetIsRuleArea(True)
+            z.SetDoNotAllowTracks(True)                    # tracks only: the module's own pads may sit inside
+            j1.Add(z)
+        testing._edit(self.board, go)
+        self.assertEqual(sum(1 for f in pn.LoadBoard(str(self.board)).GetFootprints() for _ in f.Zones()), 1)
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertIn(rc, (0, 1), out)
+        b = pn.LoadBoard(str(self.work / "proj" / "proj.kicad_pcb"))
+        keep = geom.Rect(*rect)
+        for f in b.GetFootprints():
+            if f.GetReference() != "J1":
+                self.assertFalse(geom.overlaps(geom.courtyard_rect(f), keep), f.GetReference())
+
     def test_cli_part_in_two_blocks_exits_2(self):
         c = boost_constraints()
         c.blocks[2].members = ["U2", "C3"]

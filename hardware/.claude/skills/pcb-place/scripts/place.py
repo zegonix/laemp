@@ -87,10 +87,12 @@ def _tagged_courtyard(fp):
     return (geom.courtyard(fp), geom.fp_sides(fp))
 
 
-def keepout_obstacles(board):
-    """Rule areas that forbid footprints, pads or tracks on an outer copper layer: (outline, sides) obstacles."""
+def keepout_obstacles(board, fixed_fps=()):
+    """Rule areas that forbid footprints, pads or tracks on an outer copper layer: (outline, sides) obstacles.
+    Board-level rule areas and those inside the footprints that stay where they are (`fixed_fps`, e.g. a radio
+    module's RF keepout, which reaches beyond its courtyard): a pad placed there could never be reached by a track."""
     out = []
-    for z in board.Zones():
+    for z in list(board.Zones()) + [z for f in fixed_fps for z in f.Zones()]:
         if not z.GetIsRuleArea():
             continue
         if not (z.GetDoNotAllowFootprints() or z.GetDoNotAllowPads() or z.GetDoNotAllowTracks()):
@@ -194,7 +196,8 @@ def arrange(board, c, scratch, seed):
     # parts this run does not place (locked, or in no block) stay where they are: obstacles for everything else, on
     # the side(s) they occupy (THT parts on both); rule-area keepouts too
     locked_fps = [f for f in board.GetFootprints() if f.IsLocked() or f.GetReference() not in block_of]
-    keepouts = keepout_obstacles(board)
+    # the rule areas of parts that stay (a locked radio module's RF keepout) bind every placed part, its own block too
+    keepouts = keepout_obstacles(board, locked_fps)
     area = board_area(board, scratch)
     enforced = set()                       # id() of the keep-near rules handed to intra
     unmet = []

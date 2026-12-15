@@ -71,7 +71,9 @@ the rule.
   deflated by the copper-to-edge clearance.
 - **Sides.** Courtyards collide only with courtyards on the same side; a part with a plated through-hole pad occupies
   both sides. A block occupies the sides of its members, so a bottom-side block can sit under a top-side part.
-- **Keepouts.** Rule areas that forbid footprints, pads or tracks on F.Cu / B.Cu are obstacles on that side.
+- **Keepouts.** Rule areas that forbid footprints, pads or tracks on F.Cu / B.Cu are obstacles on that side: the
+  board's own and those inside the footprints that stay put (a locked radio module's RF keepout reaches beyond its
+  courtyard; a pad placed there can never be routed).
 - **Between blocks** (`inter.py`): simulated annealing (20 000 steps, 0.5 mm grid, seeded). Hard limits: inside the
   outline deflated by the copper-to-edge clearance, no overlap with obstacles or other blocks. Cost: shared nets
   between blocks times centre distance (power-rail nets x2, GND once per pair), 50 x keep-apart shortfall, 2 per
