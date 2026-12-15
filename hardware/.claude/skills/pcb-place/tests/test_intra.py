@@ -175,6 +175,52 @@ class IntraTest(unittest.TestCase):
         with self.assertRaisesRegex(intra.PlacementError, "no room for .* in block U1"):
             intra.place_block(self.b, u1_block(), [u1_loop()], NEAR, (0.0, 0.0, 0.0), [wall])
 
+    # widened search (laemp: D18 of the J2 block only fits ~13 mm from its net-sharing pad)
+    @staticmethod
+    def square(half, cx=25.0, cy=25.0):
+        poly = pn.SHAPE_POLY_SET()
+        ol = pn.SHAPE_LINE_CHAIN()
+        for x, y in ((cx - half, cy - half), (cx + half, cy - half), (cx + half, cy + half), (cx - half, cy + half)):
+            ol.Append(testing._vec(x, y))
+        ol.SetClosed(True)
+        poly.AddOutline(ol)
+        return poly
+
+    def pair(self):
+        return Block("P", "other", "U1", ["U1", "R1"], None, SRC)
+
+    def test_part_beyond_8mm_is_placed_in_a_wider_ring(self):
+        # everything within 10 mm of the anchor is taken: R1 (0603) only fits 10-14 mm away
+        poses = intra.place_block(self.b, self.pair(), [], [], (25.0, 25.0, 0.0), [self.square(10.0)])
+        self.assertEqual(poses.widened, {"R1": 12.0})
+        x, y, _rot = poses["R1"]
+        self.assertGreater(max(abs(x - 25.0), abs(y - 25.0)), 10.0)
+        fps = {f.GetReference(): f for f in self.b.GetFootprints()}
+        r = geom.local_model(fps["R1"], poses["R1"][2])[0].moved(x, y)
+        self.assertFalse(geom.overlaps(r, geom.outline_rects(self.square(10.0))[0]))
+
+    def test_part_that_fits_within_8mm_keeps_its_old_pose(self):
+        n = int(8.0 / 0.25)                                    # the pre-widening candidate list, in its scan order
+        old = [(i * 0.25, j * 0.25) for i in range(-n, n + 1) for j in range(-n, n + 1)
+               if (i * i + j * j) ** 0.5 * 0.25 <= 8.0 + 1e-9]
+        self.assertEqual(intra._RINGS[0], (8.0, old))
+        self.assertEqual([r for r, _o in intra._RINGS], [8.0, 12.0, 16.0])
+        self.assertFalse(set(intra._RINGS[0][1]) & set(intra._RINGS[1][1]))    # wider rings scan only the new annulus
+        rings = intra._RINGS
+        try:
+            intra._RINGS = rings[:1]                           # the old search: 8 mm only
+            before = intra.place_block(self.b, u1_block(), [u1_loop()], NEAR, (25.0, 25.0, 0.0), [self.square(3.0, 31, 25)])
+        finally:
+            intra._RINGS = rings
+        after = intra.place_block(self.b, u1_block(), [u1_loop()], NEAR, (25.0, 25.0, 0.0), [self.square(3.0, 31, 25)])
+        self.assertEqual(after, before)
+        self.assertEqual(after.widened, {})
+        self.assertEqual(self.poses.widened, {})
+
+    def test_no_room_even_at_16mm_still_raises(self):
+        with self.assertRaisesRegex(intra.PlacementError, "no room for R1 in block P"):
+            intra.place_block(self.b, self.pair(), [], [], (25.0, 25.0, 0.0), [self.square(20.0)])
+
     def lock(self, refs):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)

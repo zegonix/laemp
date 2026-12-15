@@ -12,6 +12,7 @@ from checks.loops import polygon_area  # noqa: E402  (layout-gate/scripts is on 
 
 GRID_MM = 0.25
 SEARCH_MM = 8.0
+WIDER_MM = (12.0, 16.0)           # tried in turn, only when nothing fits within SEARCH_MM
 ROTATIONS = (0, 90, 180, 270)
 CONN_WEIGHT = 0.2
 MARGIN_MM = 1.0
@@ -27,11 +28,27 @@ class PlacementError(Exception):
 
 class Poses(dict):
     """{ref: (x, y, rotation)} plus `unmet`: [(ref, to_ref, to_pad, distance mm, max mm)] for keep-near rules the
-    best pose found could not meet (the part is placed anyway; the placement gate fails on it)."""
+    best pose found could not meet (the part is placed anyway; the placement gate fails on it), and `widened`:
+    {ref: search radius mm} for parts that only fitted beyond SEARCH_MM."""
 
-    def __init__(self, *a, unmet=(), **kw):
+    def __init__(self, *a, unmet=(), widened=None, **kw):
         super().__init__(*a, **kw)
         self.unmet = list(unmet)
+        self.widened = dict(widened or {})
+
+
+def _ring(r_in, r_out):
+    """Grid offsets with r_in < distance <= r_out, in the fixed scan order (rows of i, then j). r_in < 0: the disc."""
+    n = int(r_out / GRID_MM)
+    return [(i * GRID_MM, j * GRID_MM) for i in range(-n, n + 1) for j in range(-n, n + 1)
+            if r_in + 1e-9 < math.hypot(i * GRID_MM, j * GRID_MM) <= r_out + 1e-9]
+
+
+# (radius, offsets of the ring out to that radius): the 8 mm disc first, then each wider ring on its own, so a
+# widened search scans only the new ring and a part that fits within 8 mm sees exactly the old candidates
+_RINGS = []
+for _r_in, _r_out in zip((-1.0, SEARCH_MM) + WIDER_MM[:-1], (SEARCH_MM,) + WIDER_MM):
+    _RINGS.append((_r_out, _ring(_r_in, _r_out)))
 
 
 def _area(pts):
@@ -55,9 +72,7 @@ class _Placer:
         self.area = geom.Area(area) if area is not None else None
         for o, sides in geom.tagged(obstacles):
             self.rects.extend((r, sides) for r in geom.outline_rects(o))
-        n = int(SEARCH_MM / GRID_MM)
-        self.offsets = [(i * GRID_MM, j * GRID_MM) for i in range(-n, n + 1) for j in range(-n, n + 1)
-                        if math.hypot(i * GRID_MM, j * GRID_MM) <= SEARCH_MM + 1e-9]
+        self.widened = {}               # ref -> radius (mm) of the ring it was placed in, beyond SEARCH_MM
 
     def model(self, ref, rot):
         key = (ref, rot)
@@ -99,8 +114,9 @@ class _Placer:
                 total += best
         return total
 
-    def search(self, ref, center, cost):
-        """Best (cost, x, y, rot) on the 0.25 mm grid within 8 mm of `center`; None if nothing fits."""
+    def search(self, ref, center, cost, offsets=None):
+        """Best (cost, x, y, rot) on the 0.25 mm grid among `offsets` around `center` (default: within SEARCH_MM);
+        None if nothing fits."""
         gx = round(center[0] / GRID_MM) * GRID_MM
         gy = round(center[1] / GRID_MM) * GRID_MM
         best = None
@@ -108,7 +124,7 @@ class _Placer:
         rects = [o for o, s in self.rects if s & sides]        # only courtyards on a side this part occupies
         for rot in ROTATIONS:
             rect, pads = self.model(ref, rot)
-            for ox, oy in self.offsets:
+            for ox, oy in (_RINGS[0][1] if offsets is None else offsets):
                 x, y = gx + ox, gy + oy
                 r = rect.moved(x, y)
                 if any(geom.overlaps(r, o) for o in rects):
@@ -121,9 +137,17 @@ class _Placer:
         return best
 
     def put(self, ref, center, cost):
-        found = self.search(ref, center, cost)
-        if found is None:
-            raise PlacementError("no room for %s in block %s" % (ref, self.block.id), self.block.id, (), [ref])
+        """Place at the best pose within SEARCH_MM; when nothing fits there, at the best pose of the next wider ring
+        (12, then 16 mm), recorded in self.widened. PlacementError when even the widest ring has no room."""
+        for radius, offsets in _RINGS:
+            found = self.search(ref, center, cost, offsets)
+            if found is not None:
+                break
+        else:
+            raise PlacementError("no room for %s in block %s (searched %g mm around it)"
+                                 % (ref, self.block.id, _RINGS[-1][0]), self.block.id, (), [ref])
+        if radius > SEARCH_MM:
+            self.widened[ref] = radius
         _c, x, y, rot = found
         self.commit(ref, x, y, rot)
 
@@ -241,7 +265,7 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
             d = min(ds) if ds else float("inf")
             if d > k.max_mm + 1e-9:
                 unmet.append((ref, k.to_ref, str(k.to_pad), d, k.max_mm))
-    return Poses(p.poses, unmet=unmet)
+    return Poses(p.poses, unmet=unmet, widened=p.widened)
 
 
 def block_outline(board, poses):

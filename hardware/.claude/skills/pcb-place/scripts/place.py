@@ -288,7 +288,7 @@ def _mst_len(pts):
 
 
 def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved, locked, unassigned, seed,
-              source=None, unmet=()):
+              source=None, unmet=(), widened=None):
     g = gatectx.GateCtx(scratch)
     L = ["# Placement report", "", "- Board: `%s`" % board_name, "- Constraints: `%s`" % cfile,
          "- Seed: %d" % seed,
@@ -301,6 +301,12 @@ def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved,
     if unmet:
         L += ["## Keep-near unmet", ""]
         L += ["- keep-near unmet: %s → %s.%s %.2f mm > %g mm" % u for u in unmet]
+        L.append("")
+    if widened:
+        L += ["## Placed beyond the %g mm search" % intra.SEARCH_MM, "",
+              "Nothing fitted within %g mm of where these parts belong; they were placed in a wider search ring:"
+              % intra.SEARCH_MM, ""]
+        L += ["- %s: %g mm" % (ref, r) for ref, r in sorted(widened.items())]
         L.append("")
     L += ["## Placement gate", "", "| check | value | limit | pass |", "|---|---|---|---|"]
     for r in results:
@@ -401,6 +407,7 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     strip.strip_copper(b)
     apply_sides(b, c)
     final, plans, block_of, enforced, unmet = arrange(b, c, scratch, seed)
+    widened = {r: rad for pl in plans for r, rad in pl.poses.widened.items()}
     apply_poses(b, final)
     _save(b, scratch)
 
@@ -410,9 +417,11 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     locked = sum(1 for _p, lk in after.values() if lk)
     unassigned = sum(1 for r in after if r not in block_of)
     (work / "placement.md").write_text(report_md(board.name, cfile, scratch, c, results, block_of, enforced, moved,
-                                                 locked, unassigned, seed, source, unmet), encoding="utf-8")
+                                                 locked, unassigned, seed, source, unmet, widened), encoding="utf-8")
     for u in unmet:
         print("keep-near unmet: %s -> %s.%s %.2f mm > %g mm" % u)
+    for ref, rad in sorted(widened.items()):
+        print("placed beyond %g mm: %s (search radius %g mm)" % (intra.SEARCH_MM, ref, rad))
     render_blocks.render(scratch, c, work / "top.png", "top")
     render_blocks.render(scratch, c, work / "bottom.png", "bottom")
     failed = [r for r in results if not r.passed]
