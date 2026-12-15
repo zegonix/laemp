@@ -1,4 +1,5 @@
-﻿"""In-block placement: anchor first, then switching-loop parts, keep-near parts, the remaining members.
+﻿"""In-block placement: anchor first, then switching-loop parts, the rest of each switching node (the inductor),
+keep-near parts, the remaining members.
 Deterministic: candidates are scanned in a fixed order and only a strictly lower cost replaces the best."""
 import math
 import sys
@@ -8,7 +9,7 @@ import pcbnew as pn
 sys.dont_write_bytecode = True
 
 import geom  # noqa: E402
-from checks.loops import polygon_area  # noqa: E402  (layout-gate/scripts is on sys.path, ruling R1)
+from checks.loops import mst_length, polygon_area  # noqa: E402  (layout-gate/scripts is on sys.path, ruling R1)
 
 GRID_MM = 0.25
 SEARCH_MM = 8.0
@@ -17,6 +18,7 @@ ROTATIONS = (0, 90, 180, 270)
 CONN_WEIGHT = 0.2
 SHORTFALL_WEIGHT = 100.0          # mm2 of loop area per mm a loop part misses its own keep-near rule
 PERIMETER_WEIGHT = 0.01           # loop-perimeter tie-break: near-equal areas prefer the compact pose
+SW_WEIGHT = 1.0                   # mm2 of loop area per mm of switching node (pad-centre tree) for a loop part on it
 MARGIN_MM = 1.0
 
 
@@ -32,12 +34,14 @@ class Poses(dict):
     """{ref: (x, y, rotation)} plus `unmet`: [(ref, to_ref, pad, distance mm, max mm)] (pad: the nearest of the
     rule's target pads) for keep-near rules the
     best pose found could not meet (the part is placed anyway; the placement gate fails on it), and `widened`:
-    {ref: search radius mm} for parts that only fitted beyond SEARCH_MM."""
+    {ref: search radius mm} for parts that only fitted beyond SEARCH_MM, and `sw_long`: [(loop id, sw_net, length mm,
+    max mm)] for switching nodes whose pad-centre spanning tree exceeds the loop's max_sw_len_mm."""
 
-    def __init__(self, *a, unmet=(), widened=None, **kw):
+    def __init__(self, *a, unmet=(), widened=None, sw_long=(), **kw):
         super().__init__(*a, **kw)
         self.unmet = list(unmet)
         self.widened = dict(widened or {})
+        self.sw_long = list(sw_long)
 
 
 def _ring(r_in, r_out):
@@ -232,7 +236,9 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
 
     # 2. loop parts, in loop order. Cost: loop area + 100 mm2 per mm a part's own keep-near rule is missed (the
     # pad-centre area is blind to distance: a collinear pose scores ~0 however far out a cap sits, laemp C13, ruling
-    # R23) + 0.01 x the loop perimeter as a tie-break towards the compact pose + the connection-length term
+    # R23) + 0.01 x the loop perimeter as a tie-break towards the compact pose + the connection-length term; a part
+    # with a pad on the loop's sw_net also pays 1 mm2 per mm of the switching node's pad-centre tree and 100 mm2 per
+    # mm over max_sw_len_mm (a collinear diode 4.5 mm out scored ~0 on area alone, ruling R25)
     for loop in loops:
         for idx, (ref, _num) in enumerate(loop.pads):
             if ref in p.poses or ref not in members:
@@ -246,8 +252,9 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                 center = p.poses[block.anchor][:2]
 
             kn = target_sets(by_ref.get(ref, []))
+            sw_fixed = [(x, y) for _r, _n, n, x, y in p.pads if loop.sw_net and n == loop.sw_net]
 
-            def cost(pads, x, y, loop=loop, ref=ref, kn=kn):
+            def cost(pads, x, y, loop=loop, ref=ref, kn=kn, sw_fixed=sw_fixed):
                 poly = []
                 for r, n in loop.pads:
                     if r == ref:
@@ -259,9 +266,40 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                 c = _area(poly) + PERIMETER_WEIGHT * _perimeter(poly) + CONN_WEIGHT * p.conn_len(pads, x, y)
                 for mx, s in kn:
                     c += SHORTFALL_WEIGHT * max(0.0, _set_dist(pads, x, y, s) - mx)
+                own_sw = [(px + x, py + y) for _num, n, px, py in pads if loop.sw_net and n == loop.sw_net]
+                if own_sw:                     # a loop pad on the switching node (the diode): keep the node short
+                    tree = mst_length(sw_fixed + own_sw)
+                    c += SW_WEIGHT * tree + SHORTFALL_WEIGHT * max(0.0, tree - float(loop.max_sw_len_mm))
                 return c
 
             p.put(ref, center, cost)
+
+    # 2b. the rest of each switching node (the inductor's SW pad: off the loop polygon), right after the loop parts.
+    # Cost: the gap from the part's sw_net pad to the nearest placed sw_net pad, which keeps the node short, + the
+    # part's own keep-near shortfall + the connection-length tie-break. Placed later by connection length alone, the
+    # inductor was pulled towards its output side or found the room by the IC taken (laemp: 7-12 mm out, ruling R25)
+    for loop in loops:
+        net = loop.sw_net
+        if not net:
+            continue
+        for ref in p.members:
+            if ref in p.poses or not any(n == net for _num, n, _x, _y in p.model(ref, 0)[1]):
+                continue
+            placed = [(x, y) for _r, _n, n, x, y in p.pads if n == net]
+            if not placed:
+                continue
+            kn = target_sets(by_ref.get(ref, []))
+
+            def cost(pads, x, y, net=net, placed=placed, kn=kn):
+                gap = min(math.hypot(px + x - qx, py + y - qy) for _num, n, px, py in pads if n == net
+                          for qx, qy in placed)
+                c = gap + CONN_WEIGHT * p.conn_len(pads, x, y)
+                for mx, s in kn:
+                    c += SHORTFALL_WEIGHT * max(0.0, _set_dist(pads, x, y, s) - mx)
+                return c
+
+            p.put(ref, min(placed, key=lambda q: math.hypot(q[0] - p.poses[block.anchor][0],
+                                                           q[1] - p.poses[block.anchor][1])), cost)
 
     # 3. keep-near parts (a part may carry several rules; its target must already be placed)
     pending = [r for r in p.members if r in by_ref and r not in p.poses]
@@ -310,7 +348,16 @@ def place_block(board, block, loops, near, anchor_pose, obstacles, area=None):
                     best = (d, num)
             if best is not None and best[0] > k.max_mm + 1e-9:
                 unmet.append((ref, k.to_ref, best[1], best[0], k.max_mm))
-    return Poses(p.poses, unmet=unmet, widened=p.widened)
+    # switching nodes over their limit, measured as the gate does at placement (spanning tree of the pad centres;
+    # pads of the net outside this block are not seen here)
+    sw_long, seen = [], set()
+    for loop in loops:
+        if loop.sw_net and loop.sw_net not in seen:
+            seen.add(loop.sw_net)
+            ln = mst_length([(x, y) for _r, _n, n, x, y in p.pads if n == loop.sw_net])
+            if ln > float(loop.max_sw_len_mm) + 1e-9:
+                sw_long.append((loop.id, loop.sw_net, ln, float(loop.max_sw_len_mm)))
+    return Poses(p.poses, unmet=unmet, widened=p.widened, sw_long=sw_long)
 
 
 def block_outline(board, poses):

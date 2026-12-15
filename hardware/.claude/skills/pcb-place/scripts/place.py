@@ -291,7 +291,7 @@ def _mst_len(pts):
 
 
 def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved, locked, unassigned, seed,
-              source=None, unmet=(), widened=None):
+              source=None, unmet=(), widened=None, sw_long=()):
     g = gatectx.GateCtx(scratch)
     L = ["# Placement report", "", "- Board: `%s`" % board_name, "- Constraints: `%s`" % cfile,
          "- Seed: %d" % seed,
@@ -304,6 +304,11 @@ def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved,
     if unmet:
         L += ["## Keep-near unmet", ""]
         L += ["- keep-near unmet: %s → %s.%s %.2f mm > %g mm" % u for u in unmet]
+        L.append("")
+    if sw_long:
+        L += ["## Switching node over its limit", "",
+              "The best pose found leaves the switching node (spanning tree of its pad centres) over max_sw_len_mm:", ""]
+        L += ["- switching node over limit: %s (%s) %.2f mm > %g mm" % s for s in sw_long]
         L.append("")
     if widened:
         L += ["## Placed beyond the %g mm search" % intra.SEARCH_MM, "",
@@ -323,16 +328,22 @@ def report_md(board_name, cfile, scratch, c, results, block_of, enforced, moved,
                 L.append("- %s%s: %s" % (o.what, at, o.detail))
             L.append("")
 
-    L += ["## Switching loops (pad-centre polygon)", "", "| loop | block | area mm2 | limit mm2 | ok |", "|---|---|---|---|---|"]
+    L += ["## Switching loops (pad-centre polygon; switching node: spanning tree of its pad centres)", "",
+          "| loop | block | area mm2 | limit mm2 | sw node mm | limit mm | ok |", "|---|---|---|---|---|---|---|"]
     for lp in c.loops:
         poly = gate_loops.loop_polygon(g, lp, routed=False)
+        sw = gate_loops.sw_node_pad_length(g, lp.sw_net) if lp.sw_net else None
+        sw_ok = sw is None or sw <= lp.max_sw_len_mm + 1e-9
+        sw_s, sw_lim = ("%.2f" % sw, "%g" % lp.max_sw_len_mm) if sw is not None else ("-", "-")
         if len(poly) < 3:
-            L.append("| %s | %s | - | %g | not checked (<3 pads) |" % (lp.id, lp.block, lp.max_area_mm2))
+            L.append("| %s | %s | - | %g | %s | %s | not checked (<3 pads) |"
+                     % (lp.id, lp.block, lp.max_area_mm2, sw_s, sw_lim))
             continue
         a = gate_loops.polygon_area(poly)
-        L.append("| %s | %s | %.2f | %g | %s |" % (lp.id, lp.block, a, lp.max_area_mm2, "yes" if a <= lp.max_area_mm2 else "NO"))
+        L.append("| %s | %s | %.2f | %g | %s | %s | %s |" % (lp.id, lp.block, a, lp.max_area_mm2, sw_s, sw_lim,
+                                                             "yes" if a <= lp.max_area_mm2 and sw_ok else "NO"))
     if not c.loops:
-        L.append("| (none) | | | | |")
+        L.append("| (none) | | | | | | |")
     L.append("")
 
     L += ["## Keep-near (pad centre to pad centre)", "", "| part | target | distance mm | max mm | ok | note |",
@@ -412,6 +423,7 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     apply_sides(b, c)
     final, plans, block_of, enforced, unmet = arrange(b, c, scratch, seed)
     widened = {r: rad for pl in plans for r, rad in pl.poses.widened.items()}
+    sw_long = [s for pl in plans for s in pl.poses.sw_long]
     apply_poses(b, final)
     _save(b, scratch)
 
@@ -421,9 +433,12 @@ def run(board, cfile, work, seed=1, lock_refs=None):
     locked = sum(1 for _p, lk in after.values() if lk)
     unassigned = sum(1 for r in after if r not in block_of)
     (work / "placement.md").write_text(report_md(board.name, cfile, scratch, c, results, block_of, enforced, moved,
-                                                 locked, unassigned, seed, source, unmet, widened), encoding="utf-8")
+                                                 locked, unassigned, seed, source, unmet, widened, sw_long),
+                                       encoding="utf-8")
     for u in unmet:
         print("keep-near unmet: %s -> %s.%s %.2f mm > %g mm" % u)
+    for s in sw_long:
+        print("switching node over limit: %s (%s) %.2f mm > %g mm" % s)
     for ref, rad in sorted(widened.items()):
         print("placed beyond %g mm: %s (search radius %g mm)" % (intra.SEARCH_MM, ref, rad))
     render_blocks.render(scratch, c, work / "top.png", "top")

@@ -52,7 +52,9 @@ $py = "C:\Program Files\KiCad\10.0\bin\python.exe"     # or env PCBKIT_KICAD_PY
 Exit **0** placed and the placement gate passed. **1** the placement gate failed (loop area, keep-near/apart,
 courtyard overlap, courtyard outside the outline); all outputs are still written, read `placement.md`. A keep-near
 the placer could not meet does not stop the run: the part goes to the best spot found, `placement.md` lists
-"keep-near unmet: <ref> → <to_ref>.<pad> <d> mm > <max> mm" and the gate's proximity check fails. **2** error, or the
+"keep-near unmet: <ref> → <to_ref>.<pad> <d> mm > <max> mm" and the gate's proximity check fails. A switching node
+whose pad-centre spanning tree stays over `max_sw_len_mm` is listed the same way ("switching node over limit: <loop>
+(<net>) <d> mm > <max> mm") and the gate's loops check fails. **2** error, or the
 constraints name a part, net or pad the board does not have (stale: regenerate them). **3** no footprint is locked and
 `--lock` was not given; the message lists the proposed locks. **4** a block does not fit inside the outline (names the
 block), or a part has no room inside its block (names the block and part); free space, enlarge the board or loosen
@@ -62,7 +64,10 @@ the rule.
 
 - **Inside a block** (`intra.py`): anchor first, then the parts of each switching loop in loop order (minimising the
   pad-centre polygon area, a figure-eight counted as the sum of its lobes, the same measure as the gate, plus 100 mm2
-  per mm a loop part misses its own keep-near rule and 0.01 x the loop perimeter as a tie-break), then
+  per mm a loop part misses its own keep-near rule and 0.01 x the loop perimeter as a tie-break; a loop part on the
+  switching node, such as the diode, also pays 1 mm2 per mm of the node's pad-centre tree and 100 mm2 per mm over
+  `max_sw_len_mm`), then the rest of each switching node (the inductor: its sw_net pad as close as possible to the
+  placed sw_net pads, connection length as tie-break), then
   keep-near parts (decoupling, feedback; a rule with a `to_pads` set, e.g. all VIN pads, is optimised to the nearest
   of them and "keep-near unmet" names that pad), then the rest by shortest connection length. Each part is searched on a
   0.25 mm grid within 8 mm of where it belongs; only if nothing fits there is the search widened to 12 mm, then

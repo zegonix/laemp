@@ -52,6 +52,75 @@ def any_courtyard_overlap(b, block):
     return any(geom.overlaps(rects[i], rects[j]) for i in range(len(rects)) for j in range(i))
 
 
+def buck_fixture(tmp, cout_x=3.0, diode=True):
+    """Async buck around U1 (15, 15): loop C1-U1(VIN, SW)-D1-C1, SW = U1.1 + D1.1 + L1.1; L1.2 is VOUT, whose only
+    other pad is the locked output cap C2 out at x = cout_x. diode=False: synchronous, loop C1-U1(VIN, GND)-C1 and
+    SW = U1.1 + L1.1. The boost fixture cannot show a far inductor: its L1's other pad is VIN, which sits on the IC,
+    so connection length already pulls it in."""
+    board = testing.make_board(tmp, (40.0, 30.0))
+    testing.add_fp(board, "U1", "Package_TO_SOT_SMD", "SOT-23-6", (15, 15),
+                   nets={"1": "SW", "2": "GND", "3": "FB", "4": "EN", "5": "VIN"})
+    testing.add_fp(board, "C1", "Capacitor_SMD", "C_0805_2012Metric", (15, 20), nets={"1": "VIN", "2": "GND"})
+    if diode:
+        testing.add_fp(board, "D1", "Diode_SMD", "D_SOD-123", (20, 20), nets={"1": "SW", "2": "GND"})
+    testing.add_fp(board, "L1", "Inductor_SMD", "L_1210_3225Metric", (25, 20), nets={"1": "SW", "2": "VOUT"})
+    testing.add_fp(board, "C2", "Capacitor_SMD", "C_1206_3216Metric", (cout_x, 15), nets={"1": "VOUT", "2": "GND"},
+                   locked=True)
+    if diode:
+        block = Block("U1", "buck", "U1", ["U1", "C1", "D1", "L1", "C2"], None, SRC)
+        pads = [("C1", "1"), ("U1", "5"), ("U1", "1"), ("D1", "1"), ("D1", "2"), ("C1", "2")]
+    else:
+        block = Block("U1", "buck", "U1", ["U1", "C1", "L1", "C2"], None, SRC)
+        pads = [("C1", "1"), ("U1", "5"), ("U1", "2"), ("C1", "2")]
+    return board, block, Loop("U1.buck", "U1", pads, 30, "SW", 5, SRC)
+
+
+def sw_tree(board, poses, net="SW"):
+    fps = {f.GetReference(): f for f in board.GetFootprints()}
+    pts = [(px + x, py + y) for r, (x, y, rot) in poses.items()
+           for _n, nn, px, py in geom.local_model(fps[r], rot)[1] if nn == net]
+    return gate_loops.mst_length(pts)
+
+
+class SwitchNodeTest(unittest.TestCase):                                # ruling R25 (laemp L2..L6 7-12 mm out)
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+
+    def test_inductor_is_placed_next_to_the_switching_node(self):
+        # synchronous: only the inductor is off the loop. By connection length alone L1 drifted towards C2 (6.25 mm)
+        path, block, loop = buck_fixture(self._t.name, cout_x=32.0, diode=False)
+        b = pn.LoadBoard(str(path))
+        poses = intra.place_block(b, block, [loop], [], (15.0, 15.0, 0.0), [])
+        self.assertLessEqual(sw_tree(b, poses), loop.max_sw_len_mm)
+        self.assertEqual(poses.sw_long, [])
+
+    def test_loop_diode_and_inductor_keep_the_node_short(self):
+        # async: the diode (a loop part) sat 4.5 mm out on a collinear ~0 mm2 pose and L1 beyond it: 8.0 mm
+        path, block, loop = buck_fixture(self._t.name)
+        b = pn.LoadBoard(str(path))
+        poses = intra.place_block(b, block, [loop], [], (15.0, 15.0, 0.0), [])
+        self.assertLessEqual(sw_tree(b, poses), loop.max_sw_len_mm)
+        self.assertEqual(poses.sw_long, [])
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        pts = []
+        for r, n in loop.pads:                                             # the loop still meets its area limit
+            x, y, rot = poses[r]
+            pts += [(px + x, py + y) for num, _net, px, py in geom.local_model(fps[r], rot)[1] if num == n]
+        self.assertLessEqual(intra._area(pts), loop.max_area_mm2)
+
+    def test_switching_node_over_its_limit_is_recorded(self):
+        path, block, loop = buck_fixture(self._t.name)
+        loop.max_sw_len_mm = 1.0                                           # SOT-23 pin to SOD-123 alone is longer
+        b = pn.LoadBoard(str(path))
+        poses = intra.place_block(b, block, [loop], [], (15.0, 15.0, 0.0), [])
+        self.assertEqual(len(poses.sw_long), 1)
+        lid, net, ln, mx = poses.sw_long[0]
+        self.assertEqual((lid, net, mx), ("U1.buck", "SW", 1.0))
+        self.assertAlmostEqual(ln, sw_tree(b, poses), places=6)
+        self.assertGreater(ln, 1.0)
+
+
 class IntraTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

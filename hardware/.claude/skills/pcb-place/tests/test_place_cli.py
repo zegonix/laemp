@@ -28,7 +28,7 @@ def boost_constraints(**kw):
                 Block("U1", "boost", "U1", list(U1_PARTS), None, SRC),
                 Block("U2", "mcu", "U2", ["U2"], kw.get("u2_side"), SRC)],
         loops=[Loop("U1.boost", "U1", [("U1", "1"), ("D1", "2"), ("D1", "1"), ("C2", "1"), ("C2", "2"), ("U1", "2")],
-                    kw.get("max_area", 30), "SW", 5, SRC)],
+                    kw.get("max_area", 30), "SW", kw.get("max_sw", 5), SRC)],
         nets=[NetRule("VIN", None, 0.5, None, False, SRC), NetRule("VOUT", 0.3, 0.5, None, False, SRC)],
         keep_near=[KeepNear("C3", "U1", "5", 2.0, SRC)],
         keep_apart=[KeepApart("U1", "U2", 5.0, SRC)], fixed=["J1"])
@@ -162,6 +162,17 @@ class PlaceCliTest(unittest.TestCase):
         md = (self.work / "placement.md").read_text(encoding="utf-8")
         self.assertRegex(md, "keep-near unmet: C3 → U1\\.5 [0-9.]+ mm > 0\\.1 mm")
         self.assertRegex(md, r"\| proximity \| .* \| NO \|")
+
+    def test_cli_long_switching_node_exits_1_with_outputs(self):         # ruling R25
+        cons.save_constraints(boost_constraints(max_sw=1.0), self.cfile)  # tighter than U1.1 -> D1.2 -> L1.2 can be
+        rc, out = run_place(self.board, self.cfile, self.work)
+        self.assertEqual(rc, 1, out)
+        self.assertRegex(out, r"switching node over limit: U1\.boost \(SW\) [0-9.]+ mm > 1 mm")
+        md = (self.work / "placement.md").read_text(encoding="utf-8")
+        self.assertIn("## Switching node over its limit", md)
+        self.assertRegex(md, r"- switching node over limit: U1\.boost \(SW\) [0-9.]+ mm > 1 mm")
+        self.assertRegex(md, r"\| loops \| .* \| NO \|")                   # the gate measures it at placement too
+        self.assertRegex(md, r"\| U1\.boost \| U1 \| [0-9.]+ \| 30 \| [0-9.]+ \| 1 \| NO \|")
 
     def test_cli_no_room_in_pinned_block_exits_4(self):
         board = testing.make_board(self.tmp / "corner", (6.0, 6.0))       # no room for L1 beside the locked U1
