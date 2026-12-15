@@ -94,6 +94,153 @@ def add_thermal_vias(board, c):
     return placed
 
 
+# ---- pads cut off from their plane -------------------------------------------------------------------------------
+PLANE_VIA_MAX_MM = 3.0            # how far from the pad centre a via to the plane may sit
+PLANE_VIA_STEP_MM = 0.1
+
+
+def _uuids(items):
+    return {i.m_Uuid.AsString() for i in items}
+
+
+def _seg_clear(a, b, w, items, layer, clr):
+    """True when the segment a-b (mm) of width w on `layer` keeps `clr` from every item (pads, tracks, vias)."""
+    n = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 0.05) + 1)
+    for k in range(n + 1):
+        q = V(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
+        for it in items:
+            if it.IsOnLayer(layer) and it.HitTest(q, MM(w / 2.0 + clr)):
+                return False
+    return True
+
+
+def _plane_via_spot(board, pad, rules, net, near, kos_via, kos_trk, area, own_vias, avoid_fill):
+    """(via centre mm, stub width mm) next to `pad` for a through via on its net, or None. The via keeps the net
+    clearance from every other net's pad, track and via (all layers) and from the board edge, touches no pad, stays out
+    of keepouts; the straight stub from the pad centre keeps clearance on the pad's layer. avoid_fill: also stay out of
+    other nets' zone fills on the outer layers (first choice: a via there would cut that pour)."""
+    dia, drill = rules.via(net)
+    r, clr = dia / 2.0, rules.clearance(net)
+    layer = pad.GetLayer() if pad.GetLayer() in (pn.F_Cu, pn.B_Cu) else pn.F_Cu
+    sz = pad.GetSize()
+    w = max(rules.min_track_mm, min(rules.track_width(net), U(min(sz.x, sz.y))))
+    c = (U(pad.GetPosition().x), U(pad.GetPosition().y))
+    foreign = [it for it in near if it.GetNetname() != net]
+    pads_all = [it for it in near if it.GetClass() == "PAD"]
+    cands = []
+    rad = PLANE_VIA_STEP_MM * 3
+    while rad <= PLANE_VIA_MAX_MM + 1e-9:
+        n = max(8, int(2 * math.pi * rad / PLANE_VIA_STEP_MM))
+        cands += [(c[0] + rad * math.cos(2 * math.pi * k / n), c[1] + rad * math.sin(2 * math.pi * k / n)) for k in range(n)]
+        rad += PLANE_VIA_STEP_MM
+    for q in cands:
+        v = V(*q)
+        if not area.Contains(v) or any(o.Contains(v) for o in kos_via):
+            continue
+        if any(p.HitTest(v, MM(r + (clr if p.GetNetname() != net else 0.05))) for p in pads_all):
+            continue
+        if any(it.GetClass() != "PAD" and it.HitTest(v, MM(r + clr)) for it in foreign):
+            continue
+        if any(math.hypot(U(o.GetPosition().x) - q[0], U(o.GetPosition().y) - q[1]) < dia + STITCH_MIN_SPACING_MM
+               for o in own_vias):
+            continue
+        if avoid_fill and any(f.Contains(v) for f in avoid_fill):
+            continue
+        if any(o.Contains(v) for o in kos_trk.get(layer, [])):
+            continue
+        if not _seg_clear(c, q, w, foreign, layer, clr):
+            continue
+        return q, w
+    return None
+
+
+def connect_to_planes(board, plane_layers):
+    """Join every pad of a net that has a zone on a plane layer (a `no_tracks` layer, e.g. the In1 GND plane) but is
+    not connected to that plane, after the zones are filled: one locked through via next to one pad of each cut-off
+    group, with a locked straight stub from the pad (laemp route3: 51 of 73 GND pads sat in B.Cu/F.Cu fill islands
+    without a via). Up to three rounds (a new via can change the fills). Returns (vias placed, ["REF.PAD" still cut
+    off])."""
+    planes = set(plane_layers)
+    rules = pours.Rules(board)
+    area_cache = {}
+    placed, left = 0, []
+    for _round in range(3):
+        pours.refill(board)
+        board.BuildConnectivity()
+        con = board.GetConnectivity()
+        plane_zones = [z for z in board.Zones() if not z.GetIsRuleArea() and any(
+            board.GetLayerName(l) in planes for l in z.GetLayerSet().CuStack())]
+        nets = sorted({z.GetNetname() for z in plane_zones if z.GetNetname()})
+        all_items = [p for f in board.GetFootprints() for p in f.Pads()] + list(board.Tracks())
+        kos_via, kos_trk = [], {}
+        for z in board.Zones():
+            if not z.GetIsRuleArea():
+                continue
+            o = pn.SHAPE_POLY_SET(z.Outline())
+            if z.GetDoNotAllowVias():
+                kos_via.append(o)
+            if z.GetDoNotAllowTracks():
+                for l in (pn.F_Cu, pn.B_Cu):
+                    if z.IsOnLayer(l):
+                        kos_trk.setdefault(l, []).append(o)
+        new, left = 0, []
+        for net in nets:
+            joined = set()
+            for z in plane_zones:
+                if z.GetNetname() == net:
+                    joined |= _uuids(con.GetConnectedItems(z)) | {z.m_Uuid.AsString()}
+            pads = [p for f in board.GetFootprints() for p in f.Pads() if p.GetNetname() == net]
+            done = set()
+            dia = rules.via(net)[0]
+            if dia not in area_cache:
+                area_cache[dia] = pours.board_area(board, rules.edge_mm + dia / 2.0)
+            fills = []
+            for z in board.Zones():
+                if not z.GetIsRuleArea() and z.GetNetname() != net:
+                    for l in (pn.F_Cu, pn.B_Cu):
+                        if z.IsOnLayer(l) and z.HasFilledPolysForLayer(l):
+                            fills.append(z.GetFilledPolysList(l))
+            for p in pads:
+                u = p.m_Uuid.AsString()
+                if u in joined or u in done:
+                    continue
+                group = _uuids(con.GetConnectedItems(p)) | {u}
+                done |= group
+                pc = p.GetPosition()
+                reach = MM(PLANE_VIA_MAX_MM + 2.0)
+                box = pn.BOX2I(pn.VECTOR2I(pc.x - reach, pc.y - reach), pn.VECTOR2I(2 * reach, 2 * reach))
+                near = [it for it in all_items if it.GetBoundingBox().Intersects(box)]   # by extent: long tracks too
+                own_vias = [t for t in board.Tracks() if t.GetClass() == "PCB_VIA" and t.GetNetname() == net]
+                spot = None
+                for avoid in (fills, None):
+                    spot = _plane_via_spot(board, p, rules, net, near, kos_via, kos_trk, area_cache[dia], own_vias,
+                                           avoid)
+                    if spot:
+                        break
+                if spot is None:
+                    left.append("%s.%s" % (p.GetParentFootprint().GetReference(), p.GetNumber()))
+                    continue
+                q, w = spot
+                d, drill = rules.via(net)
+                via = _new_via(board, p.GetNet(), V(*q), d, drill)
+                via.SetLocked(True)
+                t = pn.PCB_TRACK(board)
+                t.SetStart(p.GetPosition())
+                t.SetEnd(V(*q))
+                t.SetWidth(MM(w))
+                t.SetLayer(p.GetLayer() if p.GetLayer() in (pn.F_Cu, pn.B_Cu) else pn.F_Cu)
+                t.SetNet(p.GetNet())
+                t.SetLocked(True)
+                board.Add(t)
+                all_items += [via, t]
+                new += 1
+        placed += new
+        if not new:
+            break
+    pours.refill(board)
+    return placed, left
+
+
 # ---- stitching ---------------------------------------------------------------------------------------------------
 def _net_fill_per_layer(board, net, cu, shrink_mm):
     """{layer: filled copper of `net`, shrunk by the via pad radius} (an empty set when the layer has no fill)."""

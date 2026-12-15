@@ -341,6 +341,68 @@ class PourTests(unittest.TestCase):
         zones = pours.make_pours(b, c)
         self.assertEqual(sorted(z.GetZoneName() for z in zones), ["pcb-route:GND:F.Cu", "pcb-route:GND:F.Cu:plane"])
 
+def _v(x, y):
+    return pcbnew.VECTOR2I(int(round(pcbnew.FromMM(x))), int(round(pcbnew.FromMM(y))))
+
+
+class PlaneJoinTests(unittest.TestCase):                                   # ruling R27
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.tmp = Path(t.name)
+    def test_pad_cut_off_from_the_plane_gets_a_via(self):              # ruling R27 (laemp: 51 GND pads cut off)
+        from pcbkit import drc as _drc
+        tmp = self.tmp / "planes"
+        board = testing.make_board(tmp, (30.0, 20.0), layers=4)
+        r = ("Resistor_SMD", "R_0603_1608Metric")
+        testing.add_fp(board, "R1", *r, (10, 10), nets={"1": "A1", "2": "GND"})
+        testing.add_fp(board, "R2", *r, (24, 10), nets={"1": "A2", "2": "GND"})
+        testing.add_fp(board, "R3", *r, (13.825, 7.0), nets={"1": "X", "2": "X2"})        # pad 1 on the ring corner
+        # a ring of net X round R1 cuts its GND fill island off on F.Cu; R2's side has a via to the plane
+        ring = [(7.0, 7.0), (13.0, 7.0), (13.0, 13.0), (7.0, 13.0), (7.0, 7.0)]
+        testing.add_track(board, "X", ring, 0.25)
+        testing.add_zone(board, "GND", "F.Cu", (0.5, 0.5, 29.5, 19.5))
+        testing.add_zone(board, "GND", "In1.Cu", (0.5, 0.5, 29.5, 19.5))
+        b = pcbnew.LoadBoard(str(board))
+        v = pcbnew.PCB_VIA(b)
+        v.SetPosition(_v(26.5, 10.0))
+        v.SetWidth(pcbnew.FromMM(0.6))
+        v.SetDrill(pcbnew.FromMM(0.3))
+        v.SetNet(b.FindNet("GND"))
+        b.Add(v)
+        pours.refill(b)
+        b.BuildConnectivity()
+        self.assertGreater(b.GetConnectivity().GetUnconnectedCount(True), 0)
+        placed, left = vias.connect_to_planes(b, ["In1.Cu"])
+        self.assertEqual((placed, left), (1, []))
+        b.BuildConnectivity()
+        self.assertEqual(b.GetConnectivity().GetUnconnectedCount(True), 0)
+        new = [t for t in b.Tracks() if t.IsLocked()]
+        self.assertEqual(sorted(t.GetClass() for t in new), ["PCB_TRACK", "PCB_VIA"])    # locked via + stub
+        out = tmp / "out.kicad_pcb"
+        pcbnew.SaveBoard(str(out), b)
+        import shutil
+        shutil.copy2(board.with_suffix(".kicad_pro"), out.with_suffix(".kicad_pro"))
+        rep = _drc.run_drc(out, Path(tempfile.mkdtemp(dir=str(tmp))) / "d.json", parity=False)
+        bad = [x.get("type") for x in rep.get("violations", []) if x.get("severity") == "error"
+               and x.get("type") in ("clearance", "hole_clearance", "copper_edge_clearance", "shorting_items",
+                                     "tracks_crossing", "via_dangling", "track_dangling")]
+        self.assertEqual(bad, [])
+
+    def test_pad_already_on_the_plane_gets_nothing(self):
+        board = testing.make_board(self.tmp / "planes2", (30.0, 20.0), layers=4)
+        testing.add_fp(board, "R1", "Resistor_SMD", "R_0603_1608Metric", (10, 10), nets={"1": "A1", "2": "GND"})
+        testing.add_fp(board, "R2", "Resistor_SMD", "R_0603_1608Metric", (20, 10), nets={"1": "A2", "2": "GND"})
+        testing.add_zone(board, "GND", "F.Cu", (0.5, 0.5, 29.5, 19.5))
+        testing.add_zone(board, "GND", "In1.Cu", (0.5, 0.5, 29.5, 19.5))
+        b = pcbnew.LoadBoard(str(board))
+        v = pcbnew.PCB_VIA(b)
+        v.SetPosition(_v(15.0, 15.0))
+        v.SetWidth(pcbnew.FromMM(0.6))
+        v.SetDrill(pcbnew.FromMM(0.3))
+        v.SetNet(b.FindNet("GND"))
+        b.Add(v)
+        self.assertEqual(vias.connect_to_planes(b, ["In1.Cu"]), (0, []))
 
 if __name__ == "__main__":
     unittest.main()

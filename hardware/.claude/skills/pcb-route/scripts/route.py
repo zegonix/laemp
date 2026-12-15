@@ -300,6 +300,13 @@ def _run(a, work, md):
     pc = freeroute.post_clean(proj_board, c, planes)
     md += ["## Post-clean", ""] + ["- %s: %s" % (k, pc[k]) for k in (
         "plane_tracks_removed", "pour_items_removed", "restored_nets", "dangling_removed", "dangling_left", "rounds")] + [""]
+    # stage 7b: pads of plane nets still cut off from their plane (fill islands without a via) get a locked via
+    jb = pn.LoadBoard(str(proj_board))
+    n_join, cut = vias.connect_to_planes(jb, planes)
+    freeroute._save_keep_project(jb, proj_board)
+    md += ["## Plane joins", "", "- vias placed next to pads cut off from their plane: %d" % n_join]
+    md += ["- **still cut off** (no room for a via within %g mm): %s" % (vias.PLANE_VIA_MAX_MM, ", ".join(cut))
+           if cut else "- every pad of a plane net reaches its plane"] + [""]
     # stage 8: route clean-up (its failure is recorded, the run goes on to the gate)
     before_locked = locked_snapshot(proj_board)
     ok, msg, accepted = run_cleanup(proj_board, work / "cleanup", keep_refs)
