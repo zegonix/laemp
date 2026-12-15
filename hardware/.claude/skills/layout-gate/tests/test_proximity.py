@@ -59,6 +59,21 @@ class ProximityTests(unittest.TestCase):
         self.assertFalse(r.passed)
         self.assertIn("U1.99", r.offenders[0].detail)
 
+    def test_keep_near_pad_set_measures_to_the_nearest_pad(self):         # R21 follow-up (laemp U1 VIN 10..12)
+        testing.add_fp(self.board, "U3", *SOIC, (15, 35), nets={n: "VIN2" for n in ("1", "2", "3", "4")})
+        p4 = _fx.pad_pos(self.board, "U3", "4")
+        testing.add_fp(self.board, "C5", *C06, (p4[0] - 1.5 - 0.775, p4[1]), nets={"1": "VIN2"})   # 1.5 mm from pad 4
+        old = proximity.check_proximity(self.g(), self.c([KeepNear("C5", "U3", "1", 2.0, _fx.SRC)]))
+        self.assertFalse(old.passed)                                           # single pad 1, 3.8 mm further up
+        self.assertIn("from U3.1", old.offenders[0].detail)
+        new = proximity.check_proximity(self.g(), self.c([KeepNear("C5", "U3", "1", 2.0, _fx.SRC, ["1", "2", "3", "4"])]))
+        self.assertTrue(new.passed, [o.detail for o in new.offenders])
+        self.assertAlmostEqual(new.value, 1.5 / 2.0, places=2)
+        tight = proximity.check_proximity(self.g(), self.c([KeepNear("C5", "U3", "1", 1.0, _fx.SRC, ["1", "2", "3", "4"])]))
+        self.assertIn("from U3.4", tight.offenders[0].detail)                  # the offender names the nearest pad
+        gone = proximity.check_proximity(self.g(), self.c([KeepNear("C5", "U3", "1", 2.0, _fx.SRC, ["1", "9"])]))
+        self.assertIn("U3.9", gone.offenders[0].detail)
+
     def test_keep_apart_courtyard_distance_is_edge_to_edge(self):
         g = self.g()
         fps = {f.GetReference(): f for f in g.rc.fps}

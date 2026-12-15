@@ -109,23 +109,26 @@ def check_proximity(g, c):
     worst = 0.0
     for k in c.keep_near:
         fp = next((f for f in g.rc.fps if f.GetReference() == k.ref), None)
-        try:
-            target = P(g.pad(k.to_ref, k.to_pad).GetPosition())
-        except KeyError:
-            offenders.append(Offender(k.ref, None, None,
-                                      "keep-near rule target pad %s.%s does not exist on the board" % (k.to_ref, k.to_pad)))
+        targets, missing = {}, []                 # a pad set (to_pads) is measured to its nearest pad
+        for num in k.target_pads():
+            try:
+                targets[num] = P(g.pad(k.to_ref, num).GetPosition())
+            except KeyError:
+                missing.append(num)
+        if missing:
+            offenders.append(Offender(k.ref, None, None, "keep-near rule target pad %s does not exist on the board"
+                                      % ", ".join("%s.%s" % (k.to_ref, n) for n in missing)))
             continue
         pads = list(fp.Pads()) if fp is not None else []
         if not pads:
             offenders.append(Offender(k.ref, None, None, "%s has no pads to measure from" % k.ref))
             continue
-        best = min(pads, key=lambda p: dist(P(p.GetPosition()), target))
-        pos = P(best.GetPosition())
-        d = dist(pos, target)
+        d, pos, num = min((dist(P(p.GetPosition()), t), P(p.GetPosition()), n)
+                          for p in pads for n, t in targets.items())
         worst = max(worst, d / k.max_mm if k.max_mm > 0 else 0.0)
         if d > k.max_mm:
             offenders.append(Offender(k.ref, round(pos[0], 3), round(pos[1], 3),
-                                      "%.2f mm from %s.%s, max %.2f mm" % (d, k.to_ref, k.to_pad, k.max_mm)))
+                                      "%.2f mm from %s.%s, max %.2f mm" % (d, k.to_ref, num, k.max_mm)))
     for k in c.keep_apart:
         a, b = _side(g, k.a), _side(g, k.b)
         if a is None or b is None:
