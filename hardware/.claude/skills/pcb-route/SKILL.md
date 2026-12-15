@@ -72,10 +72,12 @@ post-clean leave it alone. Details of the Freerouting handling: `references/free
 ## Gotchas
 
 - Open the routed board from `DIR/proj/`, not a loose copy: without its `.kicad_pro` every net looks like Default.
-- Freerouting (2.6) does not stop at `--passes` when it stagnates with connections it cannot make: it starts its
-  own fallback strategies, each a full new run, and then the run hits the timeout and nothing is imported. On a
-  timeout, check route.md for pads inside keepouts and failed critical legs first; those connections cannot be made
-  and keep Freerouting busy. Do not just raise `--freerouting-timeout`.
+- Freerouting (2.6) runs exactly `--passes` passes (fewer when everything is routed) and writes its session right
+  after: its stagnation stop, which always started six fallback re-runs and hit the timeout with nothing imported, is
+  set out of reach and its optimizer is off (references/freerouting.md). If it still has to be stopped (timeout, or
+  the fallback starts), route.md says "imported nothing" and the run goes on with the best earlier run or the
+  stages' copper. Connections it cannot make (pads inside keepouts, failed critical legs: see route.md) only cost
+  passes; fix those rather than raising `--freerouting-timeout` or `--passes`.
 - Freerouting adds tracks to pour nets and leaves dangling stubs; `post_clean` removes them. A pour net listed
   under `restored_nets` needs a via or a wider pour so the zone alone can carry it.
 - Power nets with unknown current (`current_a: null`) are routed at the net-class width and listed as TBD in the

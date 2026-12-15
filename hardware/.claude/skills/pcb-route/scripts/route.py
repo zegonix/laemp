@@ -259,11 +259,18 @@ def _run(a, work, md):
 
     # stage 6: Freerouting. It is not deterministic: a run that leaves links open is repeated on the best result so
     # far (its new wiring is unlocked); the run with the fewest open links is kept, not the last one
-    counts, best, fb = [], None, ctx.b
+    counts, best, fb, runs, stopped = [], None, ctx.b, [], None
     for attempt in range(1, FREEROUTING_ATTEMPTS + 1):
         adir = work / ("freerouting-%d" % attempt)
-        fr = freeroute.run(fb, adir, planes, passes=a.passes, timeout=a.freerouting_timeout, net_layers=restrict)
+        try:
+            fr = freeroute.run(fb, adir, planes, passes=a.passes, timeout=a.freerouting_timeout, net_layers=restrict)
+        except freeroute.FreeroutingStopped as e:
+            # nothing to import from this run (Freerouting writes its session only at the end): keep the best earlier
+            # run, or go on with the stages' copper; another run would most likely stop the same way
+            stopped = (attempt, str(e))
+            break
         counts.append(fr["unrouted"])
+        runs.append((attempt, fr.get("progress") or {}))
         apath = adir / proj_board.name                      # each run's board, with the project file so classes load
         _save(fb, apath)
         shutil.copy2(proj_board.with_suffix(".kicad_pro"), apath.with_suffix(".kicad_pro"))
@@ -273,10 +280,22 @@ def _run(a, work, md):
             break
         if fr["unrouted"] > best[0] and attempt < FREEROUTING_ATTEMPTS:
             fb = pn.LoadBoard(str(best[2]))                 # this run made it worse: retry from the best board
-    shutil.copy2(best[2], proj_board)
-    md += ["## Stage 6: Freerouting", "", "- unrouted connections after each run: %s" % ", ".join(map(str, counts)),
-           "- kept run %d (fewest unrouted connections: %d)" % (best[1], best[0]),
-           "- log tail:", "", "```", "\n".join(best[3]["log"].splitlines()[-8:]), "```", ""]
+    md += ["## Stage 6: Freerouting", ""]
+    for k, pg in runs:
+        last, top = pg.get("last"), pg.get("best")
+        md.append("- run %d: imported the session written after pass %s (%s); best pass %s; stopped: %s"
+                  % (k, last[0] if last else "?",
+                     "%d unrouted" % pg["final_unrouted"] if pg.get("final_unrouted") is not None else "count not logged",
+                     "#%d with %d unrouted" % top if top else "?", pg.get("stop") or "finished (all routed or log silent)"))
+    if stopped:
+        md.append("- run %d imported nothing: %s" % stopped)
+    if best is not None:
+        shutil.copy2(best[2], proj_board)
+        md += ["- unrouted connections after each run: %s" % ", ".join(map(str, counts)),
+               "- kept run %d (fewest unrouted connections: %d)" % (best[1], best[0]),
+               "- log tail:", "", "```", "\n".join(best[3]["log"].splitlines()[-8:]), "```", ""]
+    else:
+        md += ["- **no Freerouting result**: the board goes on with the copper of stages 1-5 only", ""]
     # stage 7: post-clean
     pc = freeroute.post_clean(proj_board, c, planes)
     md += ["## Post-clean", ""] + ["- %s: %s" % (k, pc[k]) for k in (

@@ -165,48 +165,157 @@ class FreerouteTests(unittest.TestCase):
         self.assertTrue(any(t.GetLayerName() == "In2.Cu" and t.GetNetname() == "VIN"
                             for t in pcbnew.LoadBoard(str(board)).Tracks()))
 
-    def test_timeout_kills_the_process_tree(self):                    # final review minor
+    def _fake_freerouting(self, lines, finish, imported=None):
+        """Run freeroute.run against a fake Freerouting process that prints `lines`. finish=True: it then writes the
+        session file and exits 0; finish=False: it hangs until killed. Returns (result or the exception, calls: the
+        fake's command line and every subprocess.run, i.e. taskkill)."""
         import os
-        import subprocess
+        import threading
         board, _ = testing.boost_fixture(self.tmp)
-        calls = []
+        calls, procs = [], []
 
-        class Hung:
+        class Fake:
             pid = 4242
-            returncode = None
 
-            def __init__(self, *a, **k):
-                self.n = 0
+            def __init__(self, cmd, **kw):
+                calls.append(cmd)
+                procs.append(self)
+                self.returncode, self.gone = None, threading.Event()
+                self.ses = Path(cmd[cmd.index("-do") + 1])
+                self.stdout = self._out()
 
-            def communicate(self, timeout=None):
-                self.n += 1
-                if self.n == 1:
-                    raise subprocess.TimeoutExpired("freerouting", timeout)
-                return ("Auto-routing pass #21 was completed in 22.76 seconds (19 unrouted)\n"
-                        "Routing fallback: stopped at stagnation with 18 unrouted\n"), ""
+            def _out(self):
+                for l in lines:
+                    yield l + "\n"
+                if finish:
+                    self.ses.write_text("(session fake)", encoding="utf-8")
+                    self.returncode = 0
+                else:
+                    self.gone.wait(20)
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                self.gone.wait(timeout)
+                return self.returncode
 
             def kill(self):
-                calls.append("kill")
+                self.killed()
 
-        real_popen, real_run = freeroute.subprocess.Popen, freeroute.subprocess.run
+            def killed(self):
+                self.returncode = -9
+                self.gone.set()
+
+        def fake_run(cmd, **k):                                           # taskkill
+            calls.append(cmd)
+            for p in procs:
+                p.killed()
+
+        real = freeroute.subprocess.Popen, freeroute.subprocess.run, freeroute.pn.ImportSpecctraSES
         old = os.environ.get("PCBKIT_FREEROUTING")
         os.environ["PCBKIT_FREEROUTING"] = sys.executable                  # any existing file passes the lookup
-        freeroute.subprocess.Popen = Hung
-        freeroute.subprocess.run = lambda cmd, **k: calls.append(cmd)
+        freeroute.subprocess.Popen, freeroute.subprocess.run = Fake, fake_run
+        freeroute.pn.ImportSpecctraSES = lambda b, path: (imported.append(path) if imported is not None else None) or True
         try:
-            with self.assertRaisesRegex(RuntimeError, "timed out after 3 s") as cm:
-                freeroute.run(pcbnew.LoadBoard(str(board)), self.tmp / "fr", [], timeout=3)
+            try:
+                res = freeroute.run(pcbnew.LoadBoard(str(board)), self.tmp / "fr", [], timeout=3)
+            except RuntimeError as e:
+                res = e
         finally:
-            freeroute.subprocess.Popen, freeroute.subprocess.run = real_popen, real_run
+            freeroute.subprocess.Popen, freeroute.subprocess.run, freeroute.pn.ImportSpecctraSES = real
             if old is None:
                 del os.environ["PCBKIT_FREEROUTING"]
             else:
                 os.environ["PCBKIT_FREEROUTING"] = old
+        return res, calls
+
+    PASSES = ["Auto-routing pass #17 on board 'a' was completed in 16.07 seconds with score 905.60 (16 unrouted and "
+              "10 violations).",
+              "Auto-routing pass #18 on board 'b' was completed in 15.85 seconds with score 911.50 (15 unrouted and "
+              "10 violations).",
+              "Auto-routing pass #19 on board 'c' was completed in 15.74 seconds with score 899.71 (17 unrouted and "
+              "10 violations)."]
+
+    def test_timeout_kills_the_process_tree(self):                    # final review minor; R25: FreeroutingStopped
+        res, calls = self._fake_freerouting(self.PASSES, finish=False)
+        self.assertIsInstance(res, freeroute.FreeroutingStopped)
+        self.assertIn("timed out after 3 s", str(res))
         self.assertIn(["taskkill", "/T", "/F", "/PID", "4242"], calls)
         # what Freerouting printed before the kill is kept (ruling R24: per-pass numbers instead of a bare timeout)
         log = (self.tmp / "fr" / "freerouting.log").read_text(encoding="utf-8")
-        self.assertIn("pass #21", log)
-        self.assertIn("stagnation with 18 unrouted", str(cm.exception))
+        self.assertIn("pass #19", log)
+        self.assertIn("best pass #18 with 15 unrouted", str(res))
+        self.assertEqual(res.progress["best"], (18, 15))
+
+    def test_freerouting_runs_without_fallback_and_optimizer(self):   # ruling R25
+        imported = []
+        lines = self.PASSES + [
+            "The router's best score (911.50) has not improved by more than 0.5 points since pass #18. Stopping the "
+            "auto-router after 28 passes (15 items still unconnected).",
+            "Auto-routing stage completed: started with 97 unrouted nets, completed in 570.1 seconds, final score: "
+            "911.50 (15 unrouted and 10 violations), using 0.00 total CPU seconds"]
+        res, calls = self._fake_freerouting(lines, finish=True, imported=imported)
+        self.assertNotIsInstance(res, Exception, res)
+        cmd = calls[0]
+        self.assertEqual(cmd[cmd.index("-mp") + 1], "30")
+        for s in ("--router.optimizer.enabled=false", "--router.autorouter.stagnation_pass_limit=31"):
+            self.assertIn(s, cmd)                       # the run ends at the pass limit: no fallback, session at once
+        self.assertFalse(any("taskkill" in c for c in calls[1:]))         # it stopped by itself, nothing killed
+        self.assertEqual(len(imported), 1)
+        p = res["progress"]
+        self.assertEqual((p["best"], p["last"], p["final_unrouted"]), ((18, 15), (19, 17), 15))
+        self.assertIn("has not improved", p["stop"])
+
+    def _walled_board(self):
+        """A wall (rule area, both layers) across the board keeps net A's two pads apart for good; B/D and C/E2 are
+        routable on their own side, so Freerouting's score is above zero and stagnates with A open."""
+        board = testing.make_board(self.tmp, (40.0, 20.0))
+        r = ("Resistor_SMD", "R_0603_1608Metric")
+        for ref, pos, nets in (("R1", (8, 10), ("A", "B")), ("R2", (32, 10), ("A", "C")), ("R3", (8, 14), ("D", "B")),
+                               ("R4", (13, 4), ("D", "E")), ("R5", (28, 15), ("C", "E2"))):
+            testing.add_fp(board, ref, *r, pos, nets={"1": nets[0], "2": nets[1]})
+        for layer in ("F.Cu", "B.Cu"):
+            testing.add_zone(board, "x", layer, (19, -1, 21, 21), rule_area=True)
+        return pcbnew.LoadBoard(str(board))
+
+    def test_unroutable_net_ends_at_the_pass_limit_without_fallback(self):   # ruling R25, real Freerouting
+        b = self._walled_board()
+        res = freeroute.run(b, self.tmp / "fr", [], passes=14, timeout=120)
+        log = res["log"]
+        self.assertIsNone(freeroute.FALLBACK_START.search(log), log[-600:])
+        self.assertNotIn("Optimization stage started", log)                # session written right after the passes
+        self.assertIn("pass limit", res["progress"]["stop"])
+        self.assertEqual(res["unrouted"], 1)                              # only A, the walled net, is left open
+
+    def test_a_stagnation_stop_starts_the_fallback_and_is_stopped(self):     # ruling R25, the laemp failure
+        real = freeroute.settings
+        freeroute.settings = lambda passes: ["--router.autorouter.stagnation_pass_limit=2"]   # stalls before -mp
+        try:
+            with self.assertRaises(freeroute.FreeroutingStopped) as cm:
+                freeroute.run(self._walled_board(), self.tmp / "fr", [], passes=14, timeout=120)
+        finally:
+            freeroute.settings = real
+        self.assertIn("its fallback strategies started", str(cm.exception))
+        self.assertIsNotNone(cm.exception.progress["best"])
+
+    def test_fallback_start_stops_freerouting(self):                   # ruling R25 safety net
+        lines = self.PASSES + ["Routing fallback: the default configuration stopped at stagnation with 15 unrouted, "
+                               "0 new violations (10 total); trying 6 alternative strategies"]
+        res, calls = self._fake_freerouting(lines, finish=False)
+        self.assertIsInstance(res, freeroute.FreeroutingStopped)
+        self.assertIn("its fallback strategies started", str(res))
+        self.assertNotIn("timed out", str(res))
+        self.assertIn(["taskkill", "/T", "/F", "/PID", "4242"], calls)
+
+    def test_progress_of_a_real_log(self):
+        log = "\n".join(self.PASSES[:2] + ["Routing fallback skipped: the pass loop stopped at its pass limit with "
+                                           "15 unrouted, 0 new violations (10 total), score 911.50."])
+        p = freeroute.progress(log)
+        self.assertEqual(p["passes"], [(17, 16), (18, 15)])
+        self.assertTrue(p["stop"].startswith("Routing fallback skipped"))
+        self.assertIsNone(p["final_unrouted"])
+        self.assertIsNone(freeroute.FALLBACK_START.search(log))           # "skipped" is not a fallback start
 
     def _board_with_stubs(self):
         board, _ = testing.boost_fixture(self.tmp, layers=4)

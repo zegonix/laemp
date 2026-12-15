@@ -1,4 +1,4 @@
-﻿"""Stage 5: Freerouting for the nets the earlier stages left open, and the clean-up of what it adds.
+"""Stage 5: Freerouting for the nets the earlier stages left open, and the clean-up of what it adds.
 
 patch_dsn   marks the plane layers (the `no_tracks` layers) `(type power)`, drops their wire_keepouts and restricts nets
             to their allowed layers with per-class `use_layer` (see references/freerouting.md).
@@ -12,6 +12,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -21,7 +23,23 @@ from pcbkit import config, drc  # noqa: E402
 
 NOISE = re.compile(r"memory leak|image handler")
 PROGRESS = re.compile(r"pass #\d+|stagnation|fallback", re.I)   # Freerouting's per-pass and give-up lines
+PASS_LINE = re.compile(r"Auto-routing pass #(\d+)\b.*?\((\d+) unrouted")
+FALLBACK_START = re.compile(r"Routing fallback(?! skipped)", re.I)  # its own alternative strategies: full re-runs
+STOP_LINE = re.compile(r"(?:The router's best score|Routing fallback skipped).*")     # why its passes stopped
+FINAL_LINE = re.compile(r"Auto-routing stage completed.*?final score: [\d.]+ \((\d+) unrouted")
 DEFAULT_TIMEOUT_S = 900
+# Freerouting 2.6 stops by itself once its score has not improved for `stagnation_pass_limit` passes (default 10), and
+# a stagnation stop always starts its fallback: the whole job re-run with 6 "alternative strategies"; after that an
+# optimizer runs, and the session file is only written at the very end (laemp: stagnation after ~9.5 min, then the
+# 900 s timeout, nothing imported). It writes no intermediate session and has no snapshot option, so a run stopped
+# early has nothing to import. A stop at the pass limit skips the fallback ("Routing fallback skipped: the pass loop
+# stopped at its pass limit"); `explore_fallback_strategies=false` is accepted but does not stop it (checked on laemp).
+# So the stagnation limit is set above the pass limit (the run always ends at -mp passes, or earlier when everything
+# is routed) and the optimizer is off (the route clean-up tidies the copper): the session is written as soon as the
+# passes end. These settings are not in the CLI help; Freerouting warns about unknown ones ("Unknown settings
+# property").
+def settings(passes):
+    return ["--router.autorouter.stagnation_pass_limit=%d" % (int(passes) + 1), "--router.optimizer.enabled=false"]
 DANGLING = ("track_dangling", "via_dangling")
 POS_TOL_MM = 0.05
 
@@ -171,12 +189,73 @@ def kill_tree(pid):
             pass
 
 
+class FreeroutingStopped(RuntimeError):
+    """Freerouting was stopped (timeout, or its fallback re-runs started anyway) before it wrote a session file.
+    `progress` is progress(log) of what it printed."""
+
+    def __init__(self, message, progress=None):
+        super().__init__(message)
+        self.progress = progress or {}
+
+
+def progress(log):
+    """What Freerouting's log says about its passes: {"passes": [(n, unrouted)], "best": (n, unrouted) with the fewest
+    unrouted (earliest on a tie) or None, "last": last (n, unrouted) or None, "stop": the line saying why its passes
+    stopped or "", "final_unrouted": unrouted count of the result it saved (its stage-completed line) or None}."""
+    ls = log.splitlines()
+    passes = [(int(m.group(1)), int(m.group(2))) for m in map(PASS_LINE.search, ls) if m]
+    stops = [m.group(0).strip() for m in map(STOP_LINE.search, ls) if m]
+    finals = [int(m.group(1)) for m in map(FINAL_LINE.search, ls) if m]
+    return {"passes": passes, "best": min(passes, key=lambda p: (p[1], p[0])) if passes else None,
+            "last": passes[-1] if passes else None, "stop": stops[-1] if stops else "",
+            "final_unrouted": finals[-1] if finals else None}
+
+
+POLL_S = 0.2
+
+
+def _run_watched(cmd, timeout, kw):
+    """Run Freerouting, reading its output as it comes. It is stopped (process tree killed) on the timeout, or as soon
+    as it starts its fallback re-runs (a safety net: settings() avoids them). Returns (lines, why stopped or None,
+    exit code)."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
+    lines, seen = [], {"fallback": False}
+
+    def read():
+        for line in proc.stdout:
+            lines.append(line.rstrip("\n"))
+            if FALLBACK_START.search(line):
+                seen["fallback"] = True
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    t0, why = time.monotonic(), None
+    while proc.poll() is None:
+        if seen["fallback"]:
+            why = "its fallback strategies started"
+        elif time.monotonic() - t0 > timeout:
+            why = "timed out after %s s" % timeout
+        if why:
+            kill_tree(proc.pid)
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            break
+        time.sleep(POLL_S)
+    reader.join(10)
+    return list(lines), why, proc.returncode
+
+
 def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S, net_layers=None):
     """Export `board` (a loaded BOARD) as DSN, route with Freerouting and import the SES into the same BOARD.
-    net_layers: per-net allowed layer names for the DSN classes (see patch_dsn).
-    Raises pcbkit.config.ToolMissing when Freerouting is not installed and RuntimeError when it fails or times out
-    (the whole process tree is killed then).
-    Returns {"unrouted": ratsnest links left (zones as filled), "log": Freerouting output without KiCad noise}."""
+    net_layers: per-net allowed layer names for the DSN classes (see patch_dsn). Freerouting runs with settings(passes), so it
+    writes its session as soon as its passes stop (stagnation or the pass limit).
+    Raises pcbkit.config.ToolMissing when Freerouting is not installed, FreeroutingStopped when it had to be stopped
+    (timeout, or fallback re-runs) before writing a session (Freerouting 2.6 writes it only at the end and has no
+    snapshot option, so there is nothing to import then), RuntimeError on any other failure.
+    Returns {"unrouted": ratsnest links left (zones as filled), "log": Freerouting output without KiCad noise,
+    "progress": progress(log)}."""
     exe = config.freerouting_exe()
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
@@ -185,31 +264,24 @@ def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S, net_lay
     if not pn.ExportSpecctraDSN(board, str(raw)):
         raise RuntimeError("DSN export failed")
     patch_dsn(raw, dsn, plane_layers, net_layers)
-    cmd = [str(exe), "-de", str(dsn), "-do", str(ses), "-mp", str(int(passes)), "-mt", "1"]
+    cmd = [str(exe), "-de", str(dsn), "-do", str(ses), "-mp", str(int(passes)), "-mt", "1"] + settings(passes)
     kw = {} if os.name == "nt" else {"start_new_session": True}
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as e:
-        kill_tree(proc.pid)
-        out = err = ""
-        try:
-            out, err = proc.communicate(timeout=30)       # what it printed before the kill: passes, unrouted counts
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        log = _filtered(out, err)
-        (work / "freerouting.log").write_text(log + "\n", encoding="utf-8")
-        last = [l for l in log.splitlines() if PROGRESS.search(l)][-1:]
-        raise RuntimeError("Freerouting timed out after %s s (process tree killed); log: %s%s"
-                           % (timeout, work / "freerouting.log",
-                              "; last progress: " + last[0].strip()[-200:] if last else "")) from e
-    log = _filtered(out, err)
+    lines, why, code = _run_watched(cmd, timeout, kw)
+    log = _filtered("\n".join(lines))
     (work / "freerouting.log").write_text(log + "\n", encoding="utf-8")
+    prog = progress(log)
+    if why and not ses.is_file():
+        last = [l for l in log.splitlines() if PROGRESS.search(l)][-1:]
+        best = prog["best"]
+        raise FreeroutingStopped(
+            "Freerouting stopped: %s (process tree killed), before it wrote a session file, so nothing was imported%s; "
+            "log: %s%s" % (why, "; best pass #%d with %d unrouted" % best if best else "", work / "freerouting.log",
+                           "; last progress: " + last[0].strip()[-200:] if last else ""), prog)
     if not ses.is_file():
-        raise RuntimeError("Freerouting wrote no session file (exit %s): %s" % (proc.returncode, log[-800:]))
+        raise RuntimeError("Freerouting wrote no session file (exit %s): %s" % (code, log[-800:]))
     if not pn.ImportSpecctraSES(board, str(ses)):
         raise RuntimeError("SES import failed")
-    return {"unrouted": unrouted_count(board), "log": log}
+    return {"unrouted": unrouted_count(board), "log": log, "progress": prog}
 
 
 # ---- post clean --------------------------------------------------------------------------------------------------

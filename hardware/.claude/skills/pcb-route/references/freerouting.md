@@ -34,9 +34,18 @@ move-and-reroute procedure in `kicad-route-cleanup/references/move-and-reroute.m
   with `(use_layer F.Cu B.Cu)` added to the `circuit`. Freerouting honours it for traces (checked: unrestricted it
   put VOUT on In2 of the 4-layer test board, restricted it kept VOUT on F.Cu/B.Cu). A net restricted to a layer
   its SMD pads are not on cannot fan out and stays unrouted. `route.md` lists the restrictions.
-- Command: `freerouting-cli.exe -de in.dsn -do out.ses -mp <passes> -mt 1`, run with a timeout
-  (`--freerouting-timeout`, default 900 s); on timeout the whole process tree is killed (`taskkill /T /F`), so no
-  Java VM is left running. Location: `PCBKIT_FREEROUTING` (when set it must exist) or
+- Command: `freerouting-cli.exe -de in.dsn -do out.ses -mp <passes> -mt 1
+  --router.autorouter.stagnation_pass_limit=<passes+1> --router.optimizer.enabled=false`, run with a timeout
+  (`--freerouting-timeout`, default 900 s). Why the two settings (not in the CLI help; Freerouting warns about
+  unknown ones): a stagnation stop (by default 10 passes without score gain) always starts Freerouting's fallback,
+  6 full re-runs with other strategies, and after that an optimizer; the session file is written only at the very
+  end, and there is no intermediate session or snapshot option. A stop at the pass limit skips the fallback, so the
+  stagnation limit is put above `-mp`; with the optimizer off the session is written as soon as the passes end (the
+  route clean-up tidies the copper). `explore_fallback_strategies=false` is accepted but does not stop the fallback.
+  The output is read as it comes: if the fallback starts anyway, or on the timeout, the whole process tree is killed
+  (`taskkill /T /F`). Then there is nothing to import; `route.py` keeps the best earlier run, or goes on with the
+  copper of stages 1-5, and says so in `route.md` (no exit 2). Per run, `route.md` names the pass whose session was
+  imported, the best pass and why Freerouting stopped. Location: `PCBKIT_FREEROUTING` (when set it must exist) or
   `%USERPROFILE%\tools\freerouting\freerouting-cli.exe`; missing means exit code 2.
 - **Up to three runs, the best one kept.** Freerouting is not deterministic. A run that leaves links open is
   repeated on the best board so far (a run that made things worse is dropped, the next starts from the best one);

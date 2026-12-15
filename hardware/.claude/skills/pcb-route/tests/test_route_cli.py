@@ -155,6 +155,54 @@ class RouteCliTests(unittest.TestCase):
         self.assertEqual(json.loads((work / "source.json").read_text(encoding="utf-8")),
                          {"board": r"C:\proj\x.kicad_pcb", "sha256": "ab" * 32})
 
+    def _route_with(self, fake_run):
+        board, _ = testing.boost_fixture(self.tmp / "placed")
+        cfile = write_constraints(self.tmp / "c.yaml")
+        work = self.tmp / "work"
+        real_run, real_clean = route.freeroute.run, route.run_cleanup
+        route.freeroute.run = fake_run
+        route.run_cleanup = lambda proj_board, cwork, keep_refs: (False, "skipped in this test", None)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = route.main([str(board), "--constraints", str(cfile), "--work", str(work)])
+        finally:
+            route.freeroute.run, route.run_cleanup = real_run, real_clean
+        return rc, (work / "route.md").read_text(encoding="utf-8")
+
+    STOP = "The router's best score (911.50) has not improved since pass #18."
+
+    def test_freerouting_stop_keeps_the_best_earlier_run(self):          # ruling R25
+        calls = []
+
+        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None):
+            calls.append(fwork)
+            Path(fwork).mkdir(parents=True, exist_ok=True)
+            if len(calls) == 1:
+                return {"unrouted": 5, "log": "run 1", "progress": {"last": (30, 6), "best": (18, 5),
+                                                                    "stop": self.STOP, "final_unrouted": 5}}
+            raise route.freeroute.FreeroutingStopped("Freerouting stopped: timed out after 900 s", {})
+
+        rc, md = self._route_with(fake_run)
+        self.assertIn(rc, (0, 1))                                          # not 2: the run goes on to the gate
+        self.assertEqual(len(calls), 2)
+        self.assertIn("- run 1: imported the session written after pass 30 (5 unrouted); best pass #18 with 5 "
+                      "unrouted; stopped: " + self.STOP, md)
+        self.assertIn("- run 2 imported nothing: Freerouting stopped: timed out after 900 s", md)
+        self.assertIn("kept run 1", md)
+        self.assertIn("## Gate (stage routed)", md)
+
+    def test_freerouting_stop_on_the_first_run_goes_on_without_it(self):  # ruling R25
+        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None):
+            raise route.freeroute.FreeroutingStopped("Freerouting stopped: its fallback strategies started", {})
+
+        rc, md = self._route_with(fake_run)
+        self.assertIn(rc, (0, 1))
+        self.assertIn("- run 1 imported nothing: Freerouting stopped: its fallback strategies started", md)
+        self.assertIn("no Freerouting result", md)
+        for head in ("## Post-clean", "## Unrouted nets", "## Gate (stage routed)"):
+            self.assertIn(head, md)
+        self.assertNotIn("## Run failed", md)
+
     def test_route_end_to_end_boost(self):
         board, _ = testing.boost_fixture(self.tmp)
         cfile = write_constraints(self.tmp / "c.yaml")
