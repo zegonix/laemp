@@ -22,6 +22,14 @@ def is_neck(ch, i, neck):
     return False
 
 
+def _narrow_end(ch, i, wide):
+    """Segment i is an end segment of ch at a pad terminal whose smaller dimension is below `wide` (mm)."""
+    for end, idx in ((0, 0), (1, len(ch.segs) - 1)):
+        if i == idx and ch.term[end][0] == "pad" and pad_min_dim(ch.term[end][1], ch.layer) < wide - 1e-3:
+            return True
+    return False
+
+
 def audit(path, neck=1.2):
     ctx = Ctx(path); g = ctx.build_graph(); chains = g.chains()
     m = {"board": os.path.abspath(path), "chains": len(chains), "segments": len(g.tracks), "vias": len(ctx.vias()),
@@ -30,7 +38,11 @@ def audit(path, neck=1.2):
     for ch in chains:
         cw = ctx.class_width(ch.segs[0])
         ws = ch.widths()
-        body = [w for i, w in enumerate(ws) if not is_neck(ch, i, neck)] or ws
+        body = [w for i, w in enumerate(ws) if not is_neck(ch, i, neck)]
+        if not body:
+            # every segment is a short end segment at a pad (a neck plus a short body into a big pad, pcb-route R24):
+            # only a segment at a pad narrower than the chain's widest track is a neck there
+            body = [w for i, w in enumerate(ws) if not _narrow_end(ch, i, max(ws))] or [max(ws)]
         if len({round(w, 3) for w in body}) > 1:
             mixed.append({"net": ch.net, "layer": ctx.b.GetLayerName(ch.layer), "widths": sorted({round(w, 3) for w in ws}),
                           "length": round(ch.length(), 2), "at": [round(v, 2) for v in ch.pts[len(ch.pts) // 2]]})

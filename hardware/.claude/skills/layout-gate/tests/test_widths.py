@@ -99,6 +99,31 @@ class WidthTests(unittest.TestCase):
         self.assertFalse(r.passed)
         self.assertEqual(r.offenders[0].what, "VOUT")
 
+    def test_neck_and_short_body_into_a_big_pad_is_not_mixed(self):    # laemp U2.4 -> D1.2 (pcb-route R24)
+        p = _fx.pad_pos(self.board, "U2", "8")                       # SOIC pad, 0.6 mm wide: below 1.0 mm
+        neck = (p[0] + 1.1, p[1])
+        cap = ("Capacitor_SMD", "C_1206_3216Metric")
+        testing.add_fp(self.board, "C8", *cap, (neck[0] + 0.9 + 1.475, p[1]), nets={"1": "VOUT", "2": "GND"})
+        c8 = _fx.pad_pos(self.board, "C8", "1")
+        self.assertAlmostEqual(c8[0] - neck[0], 0.9, delta=0.01)    # the body is short too: both ends look like necks
+        testing.add_track(self.board, "VOUT", [p, neck], 0.3)
+        testing.add_track(self.board, "VOUT", [neck, c8], 1.0)
+        g = gatectx.GateCtx(self.board)
+        r = widths.check_mixed(g, _fx.cons())
+        self.assertTrue(r.passed, r.offenders)
+        self.assertTrue(widths.check_min_width(g, _fx.cons([_fx.net_rule("VOUT", 2.0, 1.0)])).passed)
+
+    def test_two_short_widths_between_big_pads_stay_mixed(self):
+        cap = ("Capacitor_SMD", "C_1206_3216Metric")
+        testing.add_fp(self.board, "C8", *cap, (10, 8), nets={"1": "GND", "2": "VOUT"})
+        a = _fx.pad_pos(self.board, "C8", "2")
+        testing.add_fp(self.board, "C9", *cap, (a[0] + 2.0 + (a[0] - 10), 8), nets={"1": "VOUT", "2": "GND"})
+        b = _fx.pad_pos(self.board, "C9", "1")
+        mid = ((a[0] + b[0]) / 2, a[1])
+        testing.add_track(self.board, "VOUT", [a, mid], 0.3)
+        testing.add_track(self.board, "VOUT", [mid, b], 0.8)
+        self.assertFalse(widths.check_mixed(gatectx.GateCtx(self.board), _fx.cons()).passed)
+
     def test_mixed_width_short_pad_neck_allowed(self):
         a = _fx.pad_pos(self.board, "C2", "1")
         b = _fx.pad_pos(self.board, "C3", "1")
