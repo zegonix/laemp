@@ -62,7 +62,7 @@ class ProximityTests(unittest.TestCase):
     def test_keep_near_pad_set_measures_to_the_nearest_pad(self):         # R21 follow-up (laemp U1 VIN 10..12)
         testing.add_fp(self.board, "U3", *SOIC, (15, 35), nets={n: "VIN2" for n in ("1", "2", "3", "4")})
         p4 = _fx.pad_pos(self.board, "U3", "4")
-        testing.add_fp(self.board, "C5", *C06, (p4[0] - 1.5 - 0.775, p4[1]), nets={"1": "VIN2"})   # 1.5 mm from pad 4
+        testing.add_fp(self.board, "C5", *C06, (p4[0] - 1.5 - 0.775, p4[1]), nets={"2": "VIN2"})   # 1.5 mm from pad 4
         old = proximity.check_proximity(self.g(), self.c([KeepNear("C5", "U3", "1", 2.0, _fx.SRC)]))
         self.assertFalse(old.passed)                                           # single pad 1, 3.8 mm further up
         self.assertIn("from U3.1", old.offenders[0].detail)
@@ -73,6 +73,17 @@ class ProximityTests(unittest.TestCase):
         self.assertIn("from U3.4", tight.offenders[0].detail)                  # the offender names the nearest pad
         gone = proximity.check_proximity(self.g(), self.c([KeepNear("C5", "U3", "1", 2.0, _fx.SRC, ["1", "9"])]))
         self.assertIn("U3.9", gone.offenders[0].detail)
+
+    def test_keep_near_measures_from_the_pad_on_the_target_net(self):     # ruling R22 (laemp C13 -> U1 VIN)
+        v = self.vin
+        # C6: GND pad 1.0 mm from U1 VIN (pad 5), its VIN pad 2.55 mm away
+        testing.add_fp(self.board, "C6", *C06, (v[0] - 1.0 - 0.775, v[1]), nets={"1": "VIN", "2": "GND"})
+        r = proximity.check_proximity(self.g(), self.c([KeepNear("C6", "U1", "5", 2.0, _fx.SRC)]))
+        self.assertFalse(r.passed)
+        self.assertIn("2.55 mm from U1.5", r.offenders[0].detail)
+        # a part with no pad on the target's net falls back to all of its pads
+        testing.add_fp(self.board, "R9", *R, (v[0] - 1.0 - 0.775, v[1] + 6), nets={"1": "A", "2": "B"})
+        self.assertTrue(proximity.check_proximity(self.g(), self.c([KeepNear("R9", "U1", "5", 6.1, _fx.SRC)])).passed)
 
     def test_keep_apart_courtyard_distance_is_edge_to_edge(self):
         g = self.g()

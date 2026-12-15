@@ -104,6 +104,13 @@ def _side(g, name):
     return shapes, ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
 
 
+def keep_near_pads(pads, target_net):
+    """The part's pads a keep-near distance is measured from: those on the target pad's net (a decoupling cap's rail
+    pad, not its ground pad), or all of them when none shares the net. pcb-place's placer measures the same way."""
+    same = [p for p in pads if target_net and p.GetNetname() == target_net]
+    return same or pads
+
+
 def check_proximity(g, c):
     offenders, notes = [], []
     worst = 0.0
@@ -112,7 +119,8 @@ def check_proximity(g, c):
         targets, missing = {}, []                 # a pad set (to_pads) is measured to its nearest pad
         for num in k.target_pads():
             try:
-                targets[num] = P(g.pad(k.to_ref, num).GetPosition())
+                tp = g.pad(k.to_ref, num)
+                targets[num] = (P(tp.GetPosition()), tp.GetNetname())
             except KeyError:
                 missing.append(num)
         if missing:
@@ -124,7 +132,7 @@ def check_proximity(g, c):
             offenders.append(Offender(k.ref, None, None, "%s has no pads to measure from" % k.ref))
             continue
         d, pos, num = min((dist(P(p.GetPosition()), t), P(p.GetPosition()), n)
-                          for p in pads for n, t in targets.items())
+                          for n, (t, _net) in targets.items() for p in keep_near_pads(pads, targets[n][1]))
         worst = max(worst, d / k.max_mm if k.max_mm > 0 else 0.0)
         if d > k.max_mm:
             offenders.append(Offender(k.ref, round(pos[0], 3), round(pos[1], 3),
