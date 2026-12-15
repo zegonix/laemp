@@ -265,6 +265,28 @@ class FreerouteTests(unittest.TestCase):
         self.assertEqual(res["pour_items_removed"], 0)
         self.assertEqual(res["restored_nets"], [])
         self.assertEqual(len([t for t in pcbnew.LoadBoard(str(board)).Tracks()]), 1)
+
+    # BOARD.Remove + garbage collection corrupts pcbnew's SWIG types process-wide (testing.swig_probe); post_clean
+    # removes stray plane tracks, dangling stubs and pour-net copper, and puts pour-net copper back when needed
+    POST_CLEAN = ("import freeroute\nfrom pcbkit.constraints import Constraints, PourRule, Source\n"
+                  "c = Constraints(board='proj', pours=[PourRule('GND', ['In1.Cu'], 0.3, [], False, 0, "
+                  "Source('user', 'test'))])\nres = freeroute.post_clean(board_path, c, ['In1.Cu'])\n")
+    PATHS = [_paths._SKILLS / "pcb-route" / "scripts", _paths._SKILLS / "layout-gate" / "scripts",
+             _paths._SKILLS / "kicad-route-cleanup" / "scripts", _paths._SKILLS / "_pcbkit"]
+
+    def test_post_clean_removals_and_restore_keep_swig_types(self):
+        board = self._board_with_stubs()
+        body = self.POST_CLEAN + "assert res['plane_tracks_removed'] == 1 and res['dangling_removed'] >= 1 and " \
+                                 "res['restored_nets'] == ['GND'], res\n"
+        self.assertEqual(testing.swig_probe(board, body, self.PATHS), (len(testing._BOOST), 0, "BOARD"))
+
+    def test_post_clean_pour_net_removal_keeps_swig_types(self):
+        board, pos = self._gnd_board()
+        add_via(board, "GND", (pos[0] + 0.6, pos[1]))
+        testing.add_track(board, "GND", [pos, (pos[0], pos[1] + 2.0)], 0.3)
+        body = self.POST_CLEAN + "assert res['pour_items_removed'] == 2 and res['restored_nets'] == [], res\n"
+        self.assertEqual(testing.swig_probe(board, body, self.PATHS), (len(testing._BOOST), 0, "BOARD"))
+
     def test_run_raises_toolmissing_for_missing_exe(self):
         import os
         from pcbkit import config

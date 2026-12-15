@@ -254,7 +254,7 @@ def make_pours(board, c):
     cu = list(board.GetEnabledLayers().CuStack())
     for z in list(board.Zones()):                                  # snapshot: re-running replaces our own zones
         if z.GetZoneName().startswith(NAME_PREFIX + ":") and not z.GetIsRuleArea():
-            board.Remove(z)
+            board.Delete(z)                                        # never Remove: see freeroute._remove_pour_net_items
     made = []                                                      # (zone, rule, lid, layer_name)
     for rule in c.pours:
         if board.FindNet(rule.net) is None:

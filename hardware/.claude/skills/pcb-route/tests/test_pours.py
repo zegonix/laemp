@@ -68,6 +68,22 @@ class PourTests(unittest.TestCase):
         res = gate_pours.check_pours(gatectx.GateCtx(path), c)
         self.assertTrue(res.passed, [o.message if hasattr(o, "message") else o for o in res.offenders])
 
+    def test_rerun_replaces_own_zones_and_keeps_swig_types(self):
+        """make_pours drops the zones of an earlier run; BOARD.Remove + garbage collection would corrupt pcbnew's
+        SWIG types for the whole process (testing.swig_probe)."""
+        path = self.fixture("rerun", 2)
+        c = _fx.cons(pours=[gnd_rule(["F.Cu", "B.Cu"])])
+        b = pcbnew.LoadBoard(str(path))
+        self.assertEqual(len(pours.make_pours(b, c)), 2)
+        save_keep_project(b, path)                     # the earlier run's zones are in the file the probe loads
+        body = ("import pours\nfrom pcbkit.constraints import Constraints, PourRule, Source\n"
+                "c = Constraints(board='proj', pours=[PourRule('GND', ['F.Cu', 'B.Cu'], 0.3, [], False, 0, "
+                "Source('user', 'test'))])\nmade = pours.make_pours(board, c)\n"
+                "assert len(list(board.Zones())) == 2 and len(made) == 2, len(list(board.Zones()))\n")
+        paths = [_paths._SKILLS / "pcb-route" / "scripts", _paths._SKILLS / "layout-gate" / "scripts",
+                 _paths._SKILLS / "kicad-route-cleanup" / "scripts", _paths._SKILLS / "_pcbkit"]
+        self.assertEqual(testing.swig_probe(path, body, paths), (len(testing._BOOST), 0, "BOARD"))
+
     def test_no_pours_no_zones(self):
         b = pcbnew.LoadBoard(str(self.fixture("none", 2)))
         self.assertEqual(pours.make_pours(b, _fx.cons()), [])

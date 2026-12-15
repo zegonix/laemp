@@ -226,7 +226,14 @@ def _is_via(t):
 
 def _remove_pour_net_items(board, nets):
     """Remove the unlocked tracks and vias of each pour net unless that leaves more of the board unconnected (the zone
-    fills count as connections). Returns (items removed, nets restored)."""
+    fills count as connections). Returns (items removed, nets restored).
+
+    pcbnew (KiCad 10) hazard: BOARD.Remove(item) hands the C++ item to its Python wrapper (thisown=1), and when that
+    wrapper is garbage-collected the item's destruction corrupts pcbnew's SWIG type table for the whole process (every
+    later wrapper comes back as a bare SwigPyObject, LoadBoard included). So the trial removal here keeps `mine`
+    referenced until each item is either put back (Add returns ownership to the board) or, when the removal stands,
+    put back and then Deleted (BOARD.Delete frees the item on the C++ side and detaches the wrapper). A removed but not
+    re-added wrapper is never let go. Elsewhere items that go for good use board.Delete directly."""
     removed, restored = 0, []
     if not nets:
         return removed, restored
@@ -239,13 +246,18 @@ def _remove_pour_net_items(board, nets):
         for t in mine:
             board.Remove(t)
         _refill(board)
-        if unrouted_count(board) > before:
-            for t in mine:
-                board.Add(t)
+        worse = unrouted_count(board) > before
+        for t in mine:
+            board.Add(t)                     # back on the board in both cases, so no wrapper owns a detached item
+        if worse:
             _refill(board)
             restored.append(net)
         else:
+            for t in mine:
+                board.Delete(t)              # the trial showed the net stays connected: free them for good
+            board.BuildConnectivity()        # same copper as the trial fill, so no refill needed
             removed += len(mine)
+        del mine
     return removed, restored
 
 
@@ -298,7 +310,7 @@ def post_clean(board_path, c, plane_layers, max_rounds=5):
     board = pn.LoadBoard(str(board_path))
     stray = [t for t in board.Tracks() if not _is_via(t) and not t.IsLocked() and t.GetLayerName() in planes]
     for t in stray:
-        board.Remove(t)
+        board.Delete(t)                     # Delete, never Remove: see _remove_pour_net_items
     pour_removed, restored = _remove_pour_net_items(board, pour_nets)
     _save_keep_project(board, board_path)
     res = {"plane_tracks_removed": len(stray), "pour_items_removed": pour_removed, "restored_nets": restored,
@@ -318,7 +330,7 @@ def post_clean(board_path, c, plane_layers, max_rounds=5):
             # the shared end of a good track that a stub hangs on)
             doomed = [t for t in hit if _is_via(t) or _free_end(board, t, everything)]
             for t in doomed:
-                board.Remove(t)
+                board.Delete(t)
                 gone += 1
             if not gone:
                 break                                   # only locked items are left: nothing more we may remove
