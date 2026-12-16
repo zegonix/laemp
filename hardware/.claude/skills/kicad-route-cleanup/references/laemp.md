@@ -1,5 +1,9 @@
 # laemp board notes
 
+Layout rules, user decisions and the pcb-place / pcb-route run for this board are in
+`hardware/laemp_pcb/laemp/layout/` (start with [notes.md](../../../../laemp_pcb/laemp/layout/notes.md)).
+Since 2026-12-16 the board's width rule is one width per run, with no necks (`--neck 0`).
+
 Project: `hardware/laemp_pcb/laemp/laemp.kicad_pcb` (KiCad 10, 100 × 100 mm). Routed 2026-12-14
 (commit `4ef61db`) as 2 layers by hand-routing power, then Freerouting for the signals; converted to
 4 layers the same day.

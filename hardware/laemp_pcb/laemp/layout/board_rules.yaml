@@ -1,0 +1,49 @@
+# laemp per-board layout rules (user rules, source kind "user"). See
+# hardware/.claude/skills/layout-constraints/references/board-rules.md
+# Decisions 2026-12-15: lock set as proposed plus the LED ring; J2's protection parts (F1, D18, D19) go to the
+# bottom with the rest (TP1 unlocked to make room below J2); +5V sized for 1.0 A and +3V3 for 0.3 A.
+# Decisions 2026-12-16: GND must be one piece only on In1.Cu (the solid plane); trace width is one width per run,
+# a branch to a fine-pitch pin keeps its own width from the pin to its junction (no necks).
+currents:
+  +24V: 1.5
+  +15V: 2.2
+  +5V: 1.0
+  +3V3: 0.3
+  /power/LED_RED+: 0.36
+  /power/LED_GREEN+: 0.36
+  /power/LED_BLUE+: 0.36
+  /power/LED_WHITE+: 0.36
+  /power/LED_RED-: 0.36
+  /power/LED_GREEN-: 0.36
+  /power/LED_BLUE-: 0.36
+  /power/LED_WHITE-: 0.36
+layers:
+  - {layer: In1.Cu, no_tracks: true, forbidden_netclasses: []}      # solid GND plane: LED return and heat spreader
+  - {layer: In2.Cu, no_tracks: false, forbidden_netclasses: [Power]} # thin inner copper
+pours:
+  - {net: +15V, layers: [F.Cu, B.Cu], feeds_blocks: [U1, U2, U3, U4, U6], one_piece: false, priority: 1}
+  - {net: +5V, layers: [B.Cu], feeds_blocks: [U5, A1], priority: 1}
+  - {net: GND, layers: [F.Cu, In1.Cu, In2.Cu, B.Cu], one_piece: true, one_piece_layers: [In1.Cu], priority: 0}
+sides:
+  D5: F
+  D6: F
+  D7: F
+  D8: F
+  D10: F
+  D11: F
+  D12: F
+  D14: F
+  A1: B
+  J1: B
+  J2: B
+  J3: B
+  U1: B
+  U2: B
+  U3: B
+  U4: B
+  U5: B
+  U6: B
+sensitive: [A1]
+fixed: [A1, J1, J2, J3, H1, H2, H3, H4, D5, D6, D7, D8, D10, D11, D12, D14,
+        FID1, FID2, FID3, FID4, FID5, FID6, TP2, TP3, TP4, TP5, TP6]
+

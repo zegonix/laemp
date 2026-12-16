@@ -1,0 +1,10 @@
+﻿# Datasheet layout rules for laemp (read 2026-12-15). Only advice that names a part or pin AND gives a
+# checkable number becomes a rule. What was read and why it gave no entries:
+#   LMR51450 (U1) p.26: CIN "as close as possible" to VIN/PGND, FB divider close to FB, SW short, Cout close
+#     to inductor VOUT end, thermal vias under the pad. No distances or areas -> heuristic defaults stay.
+#   TPS54202 (U5) p.20: Cin/Cout "as close as possible", SW short and wide, Kelvin FB ground. No numbers.
+#   TPS61165 (U2-U4, U6) p.21: SW/diode/Cout loop "as short as possible", Cin close to VIN/GND, ground plane
+#     under the IC. Figure 20 is a sample layout without dimensions. No numbers.
+#   Pico W (A1) p.10: 14 x 9 mm antenna cutout, nothing near the antenna in any dimension, module on the
+#     board edge. Enforced by the footprint/board keepout areas, not by a rule kind here.
+rules: []
