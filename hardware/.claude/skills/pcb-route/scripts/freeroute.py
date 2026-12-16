@@ -88,10 +88,12 @@ def _header_end(s, i):
     return len(s)
 
 
-def _split_class(body, net_layers):
-    """One `(class NAME nets... (circuit ...) (rule ...))` block split by the nets' allowed layers: nets without a
-    restriction stay in NAME, every distinct restricted layer set gets its own copy NAME_L<k> with
-    `(use_layer ...)` in its circuit. Net tokens are copied verbatim (quoting kept)."""
+def _split_class(body, net_layers, net_widths=None, unit_per_mm=1000.0):
+    """One `(class NAME nets... (circuit ...) (rule ...))` block split by the nets' allowed layers and track widths:
+    nets without a restriction or width stay in NAME, every distinct (layer set, width) gets its own copy NAME_L<k> with
+    `(use_layer ...)` in its circuit and/or its `(width ...)` set to the net's trunk width (ruling R28: GND and the
+    pours at least 0.5 mm, never Freerouting's class default). Net tokens are copied verbatim (quoting kept)."""
+    net_widths = net_widths or {}
     start = len("(class")
     hdr_end = _header_end(body, start)
     header = body[start:hdr_end]
@@ -104,26 +106,36 @@ def _split_class(body, net_layers):
     groups = {}
     for tok in nets:
         layers = net_layers.get(_unquote(tok))
-        groups.setdefault(tuple(layers) if layers else None, []).append(tok)
-    if list(groups) == [None]:
+        w = net_widths.get(_unquote(tok))
+        groups.setdefault((tuple(layers) if layers else None, round(w, 4) if w else None), []).append(tok)
+    if list(groups) == [(None, None)]:
         return body
     out = []
-    if None in groups:
-        out.append("(class %s %s%s)" % (name, " ".join(groups[None]), rest))
-    for k, layers in enumerate(sorted(l for l in groups if l is not None), 1):
+    if (None, None) in groups:
+        out.append("(class %s %s%s)" % (name, " ".join(groups[(None, None)]), rest))
+    keys = sorted((k for k in groups if k != (None, None)), key=lambda k: (k[0] or (), k[1] or 0.0))
+    for k, (layers, w) in enumerate(keys, 1):
         cname = '"%s_L%d"' % (_unquote(name), k) if name.startswith('"') else "%s_L%d" % (name, k)
-        use = "(use_layer %s)" % " ".join(layers)
-        m = re.search(r"\(circuit\b", rest)
-        r = rest[:m.end()] + " " + use + rest[m.end():] if m else " (circuit %s)%s" % (use, rest)
-        out.append("(class %s %s%s)" % (cname, " ".join(groups[layers]), r))
+        r = rest
+        if layers:
+            use = "(use_layer %s)" % " ".join(layers)
+            m = re.search(r"\(circuit\b", r)
+            r = r[:m.end()] + " " + use + r[m.end():] if m else " (circuit %s)%s" % (use, r)
+        if w:
+            r = re.sub(r"\(width\s+[\d.]+\)", "(width %g)" % round(w * unit_per_mm, 3), r, count=1)
+        out.append("(class %s %s%s)" % (cname, " ".join(groups[(layers, w)]), r))
     return "\n    ".join(out)
 
 
-def restrict_classes(text, net_layers):
+def restrict_classes(text, net_layers, net_widths=None):
     """DSN text with the nets of `net_layers` ({net: [layer names]}) moved into classes that may only use those layers
-    (Specctra `(circuit (use_layer ...))`, which Freerouting reads per class)."""
-    if not net_layers:
+    (Specctra `(circuit (use_layer ...))`, which Freerouting reads per class), and the nets of `net_widths` ({net: mm})
+    into classes with that track width."""
+    if not net_layers and not net_widths:
         return text
+    net_layers = net_layers or {}
+    um = re.search(r"\(unit\s+(\w+)\)", text)
+    unit_per_mm = {"um": 1000.0, "mm": 1.0, "mil": 1000.0 / 25.4, "inch": 1.0 / 25.4}.get(um.group(1) if um else "um", 1000.0)
     a = text.find("(network")
     if a < 0:
         return text
@@ -133,7 +145,7 @@ def restrict_classes(text, net_layers):
         if m.start() < i:
             continue
         end = _close_of(seg, m.start())
-        out += [seg[i:m.start()], _split_class(seg[m.start():end + 1], net_layers)]
+        out += [seg[i:m.start()], _split_class(seg[m.start():end + 1], net_layers, net_widths, unit_per_mm)]
         i = end + 1
     out.append(seg[i:])
     return text[:a] + "".join(out) + text[b + 1:]
@@ -163,14 +175,14 @@ def drop_planes(text, keep_layers):
     return "".join(out)
 
 
-def patch_dsn(src, dst, plane_layers, net_layers=None):
+def patch_dsn(src, dst, plane_layers, net_layers=None, net_widths=None):
     """Write dst = src with every layer of `plane_layers` typed `power` and every wire_keepout on those layers removed.
     Other keepouts stay: a rule area that also forbids vias or fills is a real obstacle, only the 'no tracks' area
     (exported as wire_keepout) would make Freerouting refuse vias through a plane layer as well.
     net_layers {net: [layer names]}: per-net layer restrictions (layer rules), written as restricted classes.
     Planes (zones) on any other layer are dropped (drop_planes), so Freerouting routes the pads of pour nets there."""
     text = Path(src).read_text(encoding="utf-8")
-    text = restrict_classes(text, net_layers)
+    text = restrict_classes(text, net_layers, net_widths)
     text = drop_planes(text, plane_layers)
     planes = set(plane_layers)
     for name in planes:
@@ -273,7 +285,7 @@ def _run_watched(cmd, timeout, kw):
     return list(lines), why, proc.returncode
 
 
-def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S, net_layers=None):
+def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S, net_layers=None, net_widths=None):
     """Export `board` (a loaded BOARD) as DSN, route with Freerouting and import the SES into the same BOARD.
     net_layers: per-net allowed layer names for the DSN classes (see patch_dsn). Freerouting runs with settings(passes), so it
     writes its session as soon as its passes stop (stagnation or the pass limit).
@@ -289,7 +301,7 @@ def run(board, work, plane_layers, passes=30, timeout=DEFAULT_TIMEOUT_S, net_lay
     ses.unlink(missing_ok=True)
     if not pn.ExportSpecctraDSN(board, str(raw)):
         raise RuntimeError("DSN export failed")
-    patch_dsn(raw, dsn, plane_layers, net_layers)
+    patch_dsn(raw, dsn, plane_layers, net_layers, net_widths)
     cmd = [str(exe), "-de", str(dsn), "-do", str(ses), "-mp", str(int(passes)), "-mt", "1"] + settings(passes)
     kw = {} if os.name == "nt" else {"start_new_session": True}
     lines, why, code = _run_watched(cmd, timeout, kw)

@@ -118,7 +118,7 @@ class RouteCliTests(unittest.TestCase):
         counts = iter([5, 7, 2])
         seen = []
 
-        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None):
+        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None, net_widths=None):
             k = len(seen) + 1
             markers = sorted(round(pn.ToMM(t.GetStart().y)) for t in b.Tracks() if t.GetNetname() == "SIG_A")
             seen.append(markers)
@@ -174,7 +174,7 @@ class RouteCliTests(unittest.TestCase):
     def test_freerouting_stop_keeps_the_best_earlier_run(self):          # ruling R25
         calls = []
 
-        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None):
+        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None, net_widths=None):
             calls.append(fwork)
             Path(fwork).mkdir(parents=True, exist_ok=True)
             if len(calls) == 1:
@@ -192,7 +192,7 @@ class RouteCliTests(unittest.TestCase):
         self.assertIn("## Gate (stage routed)", md)
 
     def test_freerouting_stop_on_the_first_run_goes_on_without_it(self):  # ruling R25
-        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None):
+        def fake_run(b, fwork, planes, passes=30, timeout=0, net_layers=None, net_widths=None):
             raise route.freeroute.FreeroutingStopped("Freerouting stopped: its fallback strategies started", {})
 
         rc, md = self._route_with(fake_run)

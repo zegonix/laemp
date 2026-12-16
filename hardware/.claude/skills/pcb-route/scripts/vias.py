@@ -114,16 +114,17 @@ def _seg_clear(a, b, w, items, layer, clr):
     return True
 
 
-def _plane_via_spot(board, pad, rules, net, near, kos_via, kos_trk, area, own_vias, avoid_fill):
+def plane_via_spot(board, pad, rules, net, near, kos_via, kos_trk, area, own_vias, avoid_fill, width=None):
     """(via centre mm, stub width mm) next to `pad` for a through via on its net, or None. The via keeps the net
     clearance from every other net's pad, track and via (all layers) and from the board edge, touches no pad, stays out
     of keepouts; the straight stub from the pad centre keeps clearance on the pad's layer. avoid_fill: also stay out of
-    other nets' zone fills on the outer layers (first choice: a via there would cut that pour)."""
+    other nets' zone fills on the outer layers (first choice: a via there would cut that pour). width: the stub's width
+    (the net's trunk or the pad's branch width, ruling R28), else the class width; never wider than the pad."""
     dia, drill = rules.via(net)
     r, clr = dia / 2.0, rules.clearance(net)
     layer = pad.GetLayer() if pad.GetLayer() in (pn.F_Cu, pn.B_Cu) else pn.F_Cu
     sz = pad.GetSize()
-    w = max(rules.min_track_mm, min(rules.track_width(net), U(min(sz.x, sz.y))))
+    w = max(rules.min_track_mm, min(width or rules.track_width(net), U(min(sz.x, sz.y))))
     c = (U(pad.GetPosition().x), U(pad.GetPosition().y))
     foreign = [it for it in near if it.GetNetname() != net]
     pads_all = [it for it in near if it.GetClass() == "PAD"]
@@ -154,12 +155,12 @@ def _plane_via_spot(board, pad, rules, net, near, kos_via, kos_trk, area, own_vi
     return None
 
 
-def connect_to_planes(board, plane_layers):
+def connect_to_planes(board, plane_layers, widths=None):
     """Join every pad of a net that has a zone on a plane layer (a `no_tracks` layer, e.g. the In1 GND plane) but is
     not connected to that plane, after the zones are filled: one locked through via next to one pad of each cut-off
     group, with a locked straight stub from the pad (laemp route3: 51 of 73 GND pads sat in B.Cu/F.Cu fill islands
     without a via). Up to three rounds (a new via can change the fills). Returns (vias placed, ["REF.PAD" still cut
-    off])."""
+    off]). widths {net: trunk width}: the stubs' width (ruling R28: pour-net tracks at least 0.5 mm)."""
     planes = set(plane_layers)
     rules = pours.Rules(board)
     area_cache = {}
@@ -213,8 +214,8 @@ def connect_to_planes(board, plane_layers):
                 own_vias = [t for t in board.Tracks() if t.GetClass() == "PCB_VIA" and t.GetNetname() == net]
                 spot = None
                 for avoid in (fills, None):
-                    spot = _plane_via_spot(board, p, rules, net, near, kos_via, kos_trk, area_cache[dia], own_vias,
-                                           avoid)
+                    spot = plane_via_spot(board, p, rules, net, near, kos_via, kos_trk, area_cache[dia], own_vias,
+                                          avoid, (widths or {}).get(net))
                     if spot:
                         break
                 if spot is None:

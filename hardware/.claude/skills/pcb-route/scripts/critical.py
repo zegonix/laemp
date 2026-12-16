@@ -5,8 +5,11 @@ sys.dont_write_bytecode = True
 
 import netroute  # noqa: E402
 import pcbnew as pn  # noqa: E402
+import pours  # noqa: E402
+import vias  # noqa: E402
+import widthsnap  # noqa: E402
 from checks import loops  # noqa: E402
-from rc_common import P, dist  # noqa: E402
+from rc_common import MM, P, V, dist, pad_min_dim  # noqa: E402
 from routelog import RouteLog  # noqa: E402
 
 
@@ -46,6 +49,56 @@ def _outer(ctx, c, net):
     return [l for l in netroute.allowed_layers(ctx, c, net) if l in (pn.F_Cu, pn.B_Cu)]
 
 
+def plane_net(c, net):
+    """True when the constraints give `net` a pour on a plane layer (a `no_tracks` layer, e.g. the In1 GND plane)."""
+    planes = {lr.layer for lr in c.layers if lr.no_tracks}
+    return any(p.net == net and set(p.layers) & planes for p in c.pours)
+
+
+def plane_leg(ctx, c, net, pa, pb, trunk):
+    """Join pa and pb through the plane instead of a surface leg: a locked through via next to each pad with a locked
+    stub at the pad's width (the trunk, or the pad's branch width: one run from pad to via). A surface ground return
+    laid round the IC walled in its other pins (laemp U2/U4/U6: CTRL_*, +15V, ruling R28). Returns ([(pad, via
+    centre)], '') or (None, reason); nothing is left on the board when a pad finds no spot."""
+    rules = pours.Rules(ctx.b)
+    dia, drill = rules.via(net)
+    area = pours.board_area(ctx.b, rules.edge_mm + dia / 2.0)
+    kos_via = [pn.SHAPE_POLY_SET(z.Outline()) for z in ctx.b.Zones() if z.GetIsRuleArea() and z.GetDoNotAllowVias()]
+    kos_trk = {}
+    for z in ctx.b.Zones():
+        if z.GetIsRuleArea() and z.GetDoNotAllowTracks():
+            for l in (pn.F_Cu, pn.B_Cu):
+                if z.IsOnLayer(l):
+                    kos_trk.setdefault(l, []).append(pn.SHAPE_POLY_SET(z.Outline()))
+    made, out = [], []
+    for p in (pa, pb):
+        layer = p.GetLayer() if p.GetLayer() in (pn.F_Cu, pn.B_Cu) else pn.F_Cu
+        near = list(ctx.pads) + [t for t in ctx.items if ctx.alive(t)]
+        own = [t for t in ctx.items if ctx.alive(t) and t.GetClass() == "PCB_VIA" and t.GetNetname() == net]
+        w = min(trunk, pad_min_dim(p, layer))
+        spot = vias.plane_via_spot(ctx.b, p, rules, net, near, kos_via, kos_trk, area, own, None, w)
+        if spot is None:
+            for it in made:
+                ctx.items[:] = [x for x in ctx.items if x is not it]
+                ctx.b.Delete(it)
+            return None, "no room for a plane via next to %s.%s" % (p.GetParentFootprint().GetReference(), p.GetNumber())
+        q, w = spot
+        v = pn.PCB_VIA(ctx.b)
+        v.SetViaType(pn.VIATYPE_THROUGH)
+        v.SetPosition(V(*q))
+        v.SetWidth(MM(dia))
+        v.SetDrill(MM(drill))
+        v.SetNet(p.GetNet())
+        v.SetLocked(True)
+        ctx.b.Add(v)
+        ctx.items.append(v)
+        t = ctx.add_track(p, layer, P(p.GetPosition()), q, w)
+        t.SetLocked(True)
+        made += [v, t]
+        out.append((p, q))
+    return out, ""
+
+
 def route_loops(ctx, c):
     """Route every loop leg on the footprints' side at max(net rule width, net class width), shortest first; a
     ground (return) leg gets the loop width, the widest of the loop's other legs. Order: the loops' other legs, then
@@ -54,28 +107,35 @@ def route_loops(ctx, c):
     inductor on every laemp converter (ruling R24). Layers: outer copper the layer rules allow for the net. Tracks
     are locked. A leg that cannot be routed on one layer is logged as failed."""
     log = RouteLog()
-    rule_w = {n.net: float(n.min_width_mm or 0.0) for n in c.nets}
+    def own_w(net):                                      # one width per net trunk (ruling R28)
+        return netroute.trunk_width(ctx, c, net)
 
-    def own_w(net):
-        return max(rule_w.get(net, 0.0), netroute.class_width(ctx, net))
-
-    legs, loop_w = [], {}
+    legs = []
     for lp in c.loops:
         lp_legs = _loop_legs(ctx, lp)
-        loop_w[lp.id] = max([own_w(n) for _l, n, _a, _b in lp_legs if not _is_ground(n)] or [0.0])
         legs += [(length, net, pa, pb, lp.id) for length, net, pa, pb in lp_legs]
     legs.sort(key=lambda t: (t[0], t[1], t[2].GetParentFootprint().GetReference(), t[2].GetNumber()))
     failed = {}
+    plane_vias = {}                                      # loop id -> [(pad, via centre)] of its plane returns
 
     def route_legs(which):
         for _length, net, pa, pb, lid in which:
             if len({netroute.components(ctx, net, [pa, pb]).find(i) for i in (0, 1)}) == 1:
                 continue                                 # already joined by copper (an earlier leg or a pre-route)
-            width = max(own_w(net), loop_w[lid]) if _is_ground(net) else own_w(net)
-            # footprints' side first (leg_layers sorts), then the other outer layer; never an inner layer. route_leg
-            # necks down at fine-pitch pads; a ground return leg that cannot get the loop width falls back to its own
-            ok, why = netroute.route_leg(ctx, net, pa, pb, _outer(ctx, c, net), width,
-                                         min_width=own_w(net) if _is_ground(net) else None)
+            width = own_w(net)
+            if _is_ground(net) and plane_net(c, net):
+                # the return goes down to the plane next to both pads (ruling R28): no surface leg round the IC
+                joined, why = plane_leg(ctx, c, net, pa, pb, width)
+                if joined:
+                    log.notes.append("%s: %s.%s to %s.%s through the plane, vias at %s" % (
+                        lid, pa.GetParentFootprint().GetReference(), pa.GetNumber(),
+                        pb.GetParentFootprint().GetReference(), pb.GetNumber(),
+                        ", ".join("(%.2f, %.2f)" % q for _p, q in joined)))
+                    plane_vias[lid] = plane_vias.get(lid, []) + joined
+                    continue
+            # footprints' side first (leg_layers sorts), then the other outer layer; never an inner layer. One width
+            # per run: the trunk, or a branch at a fine-pitch pad (route_leg)
+            ok, why = netroute.route_leg(ctx, net, pa, pb, _outer(ctx, c, net), width)
             if not ok:
                 failed.setdefault(net, "%s.%s to %s.%s: %s" % (
                     pa.GetParentFootprint().GetReference(), pa.GetNumber(),
@@ -88,7 +148,7 @@ def route_loops(ctx, c):
         net = lp.sw_net
         if not net or not any(p.GetNetname() == net for p in ctx.pads):
             continue
-        width = max([own_w(n) for _l, n, _a, _b in _loop_legs(ctx, lp) if n == net] or [loop_w[lp.id] or own_w(net)])
+        width = own_w(net)
         sub = RouteLog()
         netroute.route_net(ctx, net, _outer(ctx, c, net), width, sub)
         if sub.failed or sub.skipped:                    # skipped: a pad on the other side, a via is needed
@@ -105,13 +165,28 @@ def route_loops(ctx, c):
         if lp.sw_net and lp.sw_net not in failed and lp.sw_net not in sw_failed \
                 and any(p.GetNetname() == lp.sw_net for p in ctx.pads):
             log.ok(lp.sw_net)
+    widthsnap.snap_ctx(ctx, c, own=True)                 # one width per run past every junction (ruling R28)
     g = netroute.view(ctx)
     for lp in c.loops:                                   # the routed copper decides the loop area, not the pad centres
         try:
             poly = loops.loop_polygon(g, lp, routed=True)
         except KeyError:
             continue                                     # a loop pad missing from the board is the gate's finding
+        if lp.id in plane_vias:
+            # the return runs pad -> via -> plane -> via -> pad: the vias are corners of the loop
+            at = {id(p): q for p, q in plane_vias[lp.id]}
+            poly = []
+            for ref, num in lp.pads:
+                p = _find_pad(ctx, ref, num)
+                if p is None:
+                    continue
+                c0 = P(p.GetPosition())
+                poly += [at[id(p)], c0] if id(p) in at and poly and id(p) == id(plane_vias[lp.id][-1][0]) else [c0]
+                if id(p) in at and id(p) != id(plane_vias[lp.id][-1][0]):
+                    poly.append(at[id(p)])
         area = loops.polygon_area(poly) if len(poly) >= 3 else 0.0
+        if lp.id in plane_vias:
+            log.notes.append("%s: loop area with the return through the plane vias %.1f mm2" % (lp.id, area))
         if area > float(lp.max_area_mm2):
             log.fail(lp.id, "routed area %.1f mm² > %.1f mm²" % (area, float(lp.max_area_mm2)))
     return log

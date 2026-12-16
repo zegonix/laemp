@@ -15,6 +15,18 @@ from pcbkit import testing  # noqa: E402
 
 
 class CriticalTests(unittest.TestCase):
+    def _runs_pass(self, ctx, c):
+        """layout-gate's run checks (width per branch) pass on the routed board."""
+        import gatectx
+        from checks import widths
+        out = self.tmp / "runs.kicad_pcb"
+        ctx.save(str(out))
+        out.with_suffix(".kicad_pro").write_bytes(Path(ctx.b.GetFileName()).with_suffix(".kicad_pro").read_bytes())
+        g = gatectx.GateCtx(out)
+        for check in (widths.check_min_width, widths.check_mixed):
+            r = check(g, c)
+            self.assertTrue(r.passed, (check.__name__, r.offenders))
+
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
@@ -58,11 +70,17 @@ class CriticalTests(unittest.TestCase):
 
     def test_net_rule_width_wins_over_class_width(self):
         ctx = rc_common.Ctx(str(self.board))
-        c = _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()],
-                     nets=[_fx.NetRule("SW", 3.0, 0.8, None, False, _fx.SRC)])
+        c = _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()],          # no current: no branch finding
+                     nets=[_fx.NetRule("SW", None, 0.8, None, False, _fx.SRC)])
         critical.route_loops(ctx, c)
         sw = _fx.tracks_of(ctx, "SW")
-        self.assertTrue(sw and all(abs(pcbnew.ToMM(t.GetWidth()) - 0.8) < 1e-6 for t in sw))
+        self.assertTrue(sw)
+        u1 = next(f for f in ctx.fps if f.GetReference() == "U1").FindPadByNumber("1")
+        pin = pcbnew.ToMM(min(u1.GetSize().x, u1.GetSize().y))
+        for t in sw:                          # the trunk at the rule width, the branch to the 0.6 mm U1.1 at its width
+            w = pcbnew.ToMM(t.GetWidth())
+            self.assertTrue(abs(w - 0.8) < 1e-6 or w <= pin + 1e-6, w)
+        self._runs_pass(ctx, c)
 
     def test_loop_on_back_side_routes_on_back_layer(self):
         ctx = rc_common.Ctx(str(self.board))
@@ -101,7 +119,7 @@ class CriticalTests(unittest.TestCase):
         self.assertEqual(len({uf.find(i) for i in range(len(sw))}), 1)    # U1.1, D1.2 and L1.2 joined
         self.assertTrue(all(t.IsLocked() and t.GetWidth() >= pcbnew.FromMM(0.5) for t in _fx.tracks_of(ctx, "SW")))
 
-    def test_ground_return_leg_uses_the_loop_width(self):              # final review minor
+    def test_ground_return_leg_uses_the_ground_trunk(self):            # ruling R28: one width per trunk
         ctx = rc_common.Ctx(str(self.board))
         self.compact_loop(ctx)
         c = _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()],
@@ -109,8 +127,33 @@ class CriticalTests(unittest.TestCase):
         log = critical.route_loops(ctx, c)
         gnd = _fx.tracks_of(ctx, "GND")
         self.assertTrue(gnd, log.failed)
-        self.assertTrue(all(abs(pcbnew.ToMM(t.GetWidth()) - 0.6) < 1e-6 for t in gnd),
-                        [pcbnew.ToMM(t.GetWidth()) for t in gnd])            # class width would be 0.5
+        gw = netroute.trunk_width(ctx, c, "GND")
+        self.assertTrue(all(abs(pcbnew.ToMM(t.GetWidth()) - gw) < 1e-6 or
+                            pcbnew.ToMM(t.GetWidth()) < gw for t in gnd),       # the trunk, or a branch at a pin
+                        [pcbnew.ToMM(t.GetWidth()) for t in gnd])            # no longer the 0.6 mm loop width
+        self.assertFalse(any(abs(pcbnew.ToMM(t.GetWidth()) - 0.6) < 1e-6 for t in gnd))
+        self._runs_pass(ctx, c)
+
+    def test_ground_return_goes_down_to_the_plane(self):               # ruling R28 (laemp U2/U4/U6 pins walled in)
+        from pcbkit.constraints import LayerRule, PourRule
+        board, _ = testing.boost_fixture(self.tmp / "p4", layers=4)
+        ctx = rc_common.Ctx(str(board))
+        self.compact_loop(ctx)
+        c = _fx.cons(blocks=[_fx.boost_block()], loops=[_fx.boost_loop()],
+                     layers=[LayerRule("In1.Cu", True, [], _fx.SRC)],
+                     pours=[PourRule("GND", ["In1.Cu"], 0.3, [], True, 0, _fx.SRC)])
+        log = critical.route_loops(ctx, c)
+        vias = [t for t in ctx.items if ctx.alive(t) and t.GetClass() == "PCB_VIA" and t.GetNetname() == "GND"]
+        self.assertEqual(len(vias), 2, log.notes)                          # one next to U1.2, one next to C2.2
+        self.assertTrue(all(v.IsLocked() for v in vias))
+        gnd = _fx.tracks_of(ctx, "GND")
+        self.assertTrue(gnd)
+        at_via = lambda p: any(rc_common.dist(rc_common.P(p), rc_common.P(v.GetPosition())) < 1e-3 for v in vias)
+        self.assertTrue(all(at_via(t.GetStart()) or at_via(t.GetEnd()) for t in gnd))   # stubs pad -> via only
+        self.assertLess(sum(pcbnew.ToMM(t.GetLength()) for t in gnd), 2 * 3.0)
+        self.assertTrue(any("through the plane" in n for n in log.notes), log.notes)
+        self.assertTrue(any("loop area with the return through the plane vias" in n for n in log.notes), log.notes)
+        self._runs_pass(ctx, c)
 
     def test_ground_legs_come_after_the_switching_node(self):          # ruling R24 (laemp: GND walled off L2)
         ctx = rc_common.Ctx(str(self.board))

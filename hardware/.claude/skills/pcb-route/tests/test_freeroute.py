@@ -163,6 +163,23 @@ class FreerouteTests(unittest.TestCase):
             self.assertIn('(use_via "Via[0-3]_600:300_um")', body)
             self.assertIn("(width 200)", body)
 
+    def test_patch_dsn_gives_nets_their_trunk_width(self):             # ruling R28: GND never at 0.2 mm
+        out = self.tmp / "out.dsn"
+        freeroute.patch_dsn(self.sample, out, [], {"SW": ["F.Cu"]}, {"GND": 0.5, "SW": 0.8})
+        t = out.read_text()
+        self.assertEqual(t.count("("), t.count(")"))
+        classes = {m.group(1): m.group(2).split() for m in re.finditer(r"\(class (\S+) ([^(]*)", t)}
+        by_net = {n: k for k, v in classes.items() for n in v}
+        for net, width, layers in (("GND", 500, None), ("SW", 800, "F.Cu")):
+            body = t[t.index("(class %s " % by_net[net]):]
+            body = body[:freeroute._close_of(body, 0) + 1]
+            self.assertIn("(width %d)" % width, body, net)
+            if layers:
+                self.assertIn("(use_layer %s)" % layers, body)
+        self.assertNotEqual(by_net["GND"], by_net["FB"])                    # FB keeps the class default
+        body = t[t.index("(class %s " % by_net["FB"]):]
+        self.assertIn("(width 200)", body[:freeroute._close_of(body, 0) + 1])
+
     def test_patch_dsn_keeps_quoted_net_names(self):
         src = self.tmp / "q.dsn"
         src.write_text('(pcb x (network (class "my class" "/a/B+" "Net-(C1-Pad2)" C\n (circuit (use_via v)) '

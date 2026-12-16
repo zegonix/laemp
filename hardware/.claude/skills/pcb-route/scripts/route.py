@@ -38,6 +38,7 @@ import pours  # noqa: E402
 import rc_common  # noqa: E402
 import signals  # noqa: E402
 import vias  # noqa: E402
+import widthsnap  # noqa: E402
 from pcbkit import config, drc, safewrite  # noqa: E402
 from pcbkit import constraints as cons  # noqa: E402
 from routelog import RouteLog  # noqa: E402
@@ -137,8 +138,8 @@ def run_cleanup(board, work, keep_refs):
     script = _SKILLS / "kicad-route-cleanup" / "scripts" / "run_cleanup.py"
     cmd = [sys.executable, "-I", "-W", "ignore", "-B", str(script), str(board), "--work", str(work),
            "--kicad-cli", str(config.kicad_cli())]
-    if keep_refs:
-        cmd += ["--pass-args", "--keep " + ",".join(keep_refs)]
+    # --neck 0: width per branch, no necks (ruling R28): the clean-up keeps every run at one width
+    cmd += ["--pass-args", ("--keep " + ",".join(keep_refs) + " " if keep_refs else "") + "--neck 0"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=CLEANUP_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -260,10 +261,18 @@ def _run(a, work, md):
     # stage 6: Freerouting. It is not deterministic: a run that leaves links open is repeated on the best result so
     # far (its new wiring is unlocked); the run with the fewest open links is kept, not the last one
     counts, best, fb, runs, stopped = [], None, ctx.b, [], None
+    # every net at its trunk width in the DSN (ruling R28): GND and the pours at least 0.5 mm, never the class default
+    g_view = netroute.view(ctx)
+    trunks = {}
+    for net in sorted(g_view.nets()):
+        tw = netroute.trunk_width(ctx, c, net)
+        if abs(tw - g_view.class_width(net)) > 1e-6:
+            trunks[net] = tw
     for attempt in range(1, FREEROUTING_ATTEMPTS + 1):
         adir = work / ("freerouting-%d" % attempt)
         try:
-            fr = freeroute.run(fb, adir, planes, passes=a.passes, timeout=a.freerouting_timeout, net_layers=restrict)
+            fr = freeroute.run(fb, adir, planes, passes=a.passes, timeout=a.freerouting_timeout, net_layers=restrict,
+                           net_widths=trunks)
         except freeroute.FreeroutingStopped as e:
             # nothing to import from this run (Freerouting writes its session only at the end): keep the best earlier
             # run, or go on with the stages' copper; another run would most likely stop the same way
@@ -302,11 +311,16 @@ def _run(a, work, md):
         "plane_tracks_removed", "pour_items_removed", "restored_nets", "dangling_removed", "dangling_left", "rounds")] + [""]
     # stage 7b: pads of plane nets still cut off from their plane (fill islands without a via) get a locked via
     jb = pn.LoadBoard(str(proj_board))
-    n_join, cut = vias.connect_to_planes(jb, planes)
+    n_join, cut = vias.connect_to_planes(jb, planes, trunks)
     freeroute._save_keep_project(jb, proj_board)
     md += ["## Plane joins", "", "- vias placed next to pads cut off from their plane: %d" % n_join]
     md += ["- **still cut off** (no room for a via within %g mm): %s" % (vias.PLANE_VIA_MAX_MM, ", ".join(cut))
            if cut else "- every pad of a plane net reaches its plane"] + [""]
+    # stage 7c: width per branch on Freerouting's copper (ruling R28): every run at one width before the clean-up
+    sn = widthsnap.snap(proj_board, c)
+    md += ["## Width per branch", "", "- runs snapped after Freerouting: %d" % sn["snapped"]]
+    md += ["- **could not reach its width** (clearance): %s %s at %s widths %s, wants %s" % x for x in sn["left"]]
+    md.append("")
     # stage 8: route clean-up (its failure is recorded, the run goes on to the gate)
     before_locked = locked_snapshot(proj_board)
     ok, msg, accepted = run_cleanup(proj_board, work / "cleanup", keep_refs)
@@ -323,6 +337,11 @@ def _run(a, work, md):
     if not ok and msg is not None:
         md += ["- **clean-up failed, the board is the post-clean result**: %s" % msg]
     md.append("")
+    sn = widthsnap.snap(proj_board, c)                       # the clean-up's copper too, then the branch table
+    md += ["## Branch widths (width per branch; the currents assumed)", "",
+           "- runs snapped after the clean-up: %d" % sn["snapped"]]
+    md += ["- **could not reach its width** (clearance): %s %s at %s widths %s, wants %s" % x for x in sn["left"]]
+    md += [""] + widthsnap.branch_md(sn["branches"]) + [""]
     _refill_file(proj_board)
 
     with tempfile.TemporaryDirectory(prefix="route-final-") as tmp:

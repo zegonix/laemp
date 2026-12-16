@@ -33,9 +33,14 @@ stitching) -> `freeroute.py` (Freerouting, best of up to three runs, then post-c
 layers stay planes, so Freerouting routes the pads of outer-layer pours instead of taking them for connected) ->
 plane joins (a pad of a plane net still cut off from its plane, e.g. in a B.Cu GND fill island, gets a locked via
 next to it; route.md lists any that found no room) -> `run_cleanup.py` ->
-refill -> layout-gate stage `routed`. The script stages route each leg on one layer and make no vias: a wide track
-leaves a fine-pitch pad through a neck (at most 1.2 mm, as narrow as needed down to the board's minimum track width,
-which the gate's width check allows), long legs search on a coarser grid, and a net whose pads only meet through a
+refill -> layout-gate stage `routed`. The script stages route each leg on one layer as one run of one
+width (width per branch, ruling R28; no necks): the net's trunk width (rule width, else class width, a pour net at
+least 0.5 mm), or, when a pad is narrower than that, the pad's width (then 0.75 and 0.5 of it where obstacles leave
+no room) for the whole run; each stage then snaps its runs so a leg that branches off another past a junction is at
+the trunk width; a fine-pitch pad already joined starts no second leg when another pad of its net can. Runs end just
+inside the pad edge, not at the centre (laemp's switching nodes: 5.01 mm centre to centre, 2.65 mm edge to edge).
+A ground return of a net with a plane goes down to the plane through a locked via next to each pad instead of a
+surface leg round the IC; route.md gives the loop area with the vias. Long legs search on a coarser grid, and a net whose pads only meet through a
 via (an LED on top, its driver on the bottom) is listed as `skipped: left to Freerouting` with the leg named; the
 script stages never place a via of their own. A leg that fails because a pad lies inside a no-tracks rule area
 (e.g. a module's RF keepout) names the pad and the area: that is a placement problem. Every script-routed leg
@@ -59,7 +64,8 @@ post-clean leave it alone. Details of the Freerouting handling: `references/free
 4. **Look at the copper.** Render every copper layer of `DIR/proj/<board name>.kicad_pcb` (the routed board inside
    its project copy, which carries the net classes) with kicad-route-cleanup's `render_copper.py`
    (`render_copper.py <board> <out.png> --layer F.Cu`, then `In1.Cu`, ..., `B.Cu`) and view each PNG. Check loops,
-   decoupling distance, pour shapes and necks, plane layers free of tracks.
+   decoupling distance, pour shapes and necks, plane layers free of tracks, and the branch-width table (every branch
+   width and the current it assumed: check those currents).
 5. **Gate both boards.** Run layout-gate standalone (`gate.py <board> --constraints c.yaml --waivers w.yaml
    --stage routed --md out.md`) on the routed candidate **and on the current project board**; show the two tables
    side by side so the user sees what routing changed. The gate is absolute: 0 unconnected, 0 parity, no DRC item

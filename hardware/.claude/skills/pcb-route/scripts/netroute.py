@@ -7,6 +7,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import branchwidth  # noqa: E402  (layout-gate/scripts on sys.path, ruling R1)
 import gatectx  # noqa: E402
 import pcbnew as pn  # noqa: E402
 from rc_common import GRID_CELLS_MAX, MM, P, U, V, dist, grid_cells, grid_route, pad_min_dim  # noqa: E402
@@ -118,15 +119,24 @@ def components(ctx, net, pads):
             ids = [nid(P(t.GetPosition()), l) for l in cu]
             for a, b in zip(ids, ids[1:]):
                 nodes_uf.union(a, b)
+    # copper joins through every pad of the net, not only the pads asked about: runs end inside a pad (at its edge,
+    # enter_pad), so two runs meeting in a pad share no end point and only that pad joins them
+    others = [p for p in ctx.pads if p.GetNetname() == net and all(p is not q for q in pads)]
+    allp = list(pads) + others
+    full = UF(len(allp))
     owner = {}                                     # node root -> first pad index touching it
-    for i, pad in enumerate(pads):
+    for i, pad in enumerate(allp):
         for (x, y, layer), n in list(node.items()):
             if pad.IsOnLayer(layer) and pad.HitTest(V(x, y), 0):
                 root = nodes_uf.find(n)
                 if root in owner:
-                    uf.union(owner[root], i)
+                    full.union(owner[root], i)
                 else:
                     owner[root] = i
+    for i in range(len(pads)):
+        for j in range(i):
+            if full.find(i) == full.find(j):
+                uf.union(i, j)
     for i in range(len(pads)):                     # coincident pads (e.g. an exposed pad numbered twice)
         for j in range(i):
             if dist(P(pads[i].GetPosition()), P(pads[j].GetPosition())) < 1e-6:
@@ -153,29 +163,18 @@ def _hits(pts, obstacles, r, step=0.1):
 
 
 # ---- routing -------------------------------------------------------------------------------------------------------
-NECK_MM = 1.2                 # longest neck at a fine-pitch pad (layout-gate's width check allows up to 1.2 mm)
 GRIDS_MM = (0.1, 0.2, 0.4)    # search grids, finest that fits grid_route's cell limit (long legs need a coarser one)
 NEEDS_VIA = "needs via"
+BRANCH_STEPS = (1.0, 0.75, 0.5)  # branch widths tried, as fractions of the narrower pad's width
 
 
-def add_polyline(ctx, pad, layer, pts, width, widths=None):
-    """Locked tracks along pts at `width`, or at widths[i] per segment; zero-length segments are skipped."""
-    for i, (a, b) in enumerate(zip(pts, pts[1:])):
+def add_polyline(ctx, pad, layer, pts, width):
+    """Locked tracks along pts at one `width` (one run, one width: ruling R28); zero-length segments are skipped."""
+    for a, b in zip(pts, pts[1:]):
         if dist(a, b) < 1e-6:
             continue
-        t = ctx.add_track(pad, layer, a, b, widths[i] if widths else width)
+        t = ctx.add_track(pad, layer, a, b, width)
         t.SetLocked(True)
-
-
-NECK_STEPS = (1.0, 0.75, 0.5)  # neck widths tried, as fractions of the pad's smaller dimension
-
-
-def neck_width(pad, layer, width, step=1.0, floor=0.0):
-    """Width of the neck a `width` track uses to leave `pad`: step x the pad's smaller dimension, not below floor (the
-    board's minimum track width); None when the pad is not narrower than the track (no neck there). A neck as wide as
-    the pad may still be too wide between fine-pitch neighbours, hence the smaller steps."""
-    pmin = pad_min_dim(pad, layer)
-    return max(floor, round(pmin * step, 3)) if pmin < width - 1e-6 else None
 
 
 def min_track_mm(ctx):
@@ -183,16 +182,68 @@ def min_track_mm(ctx):
     return max(0.1, U(ctx.b.GetDesignSettings().m_TrackMinWidth))
 
 
+def trunk_width(ctx, c, net):
+    """The one width of the net's trunk (branchwidth.trunk_width: rule width, else class width; pour nets >= 0.5)."""
+    return branchwidth.trunk_width(c, net, class_width(ctx, net))
+
+
+def leg_widths(ctx, pa, pb, layer, width):
+    """Widths a pad-to-pad run may take, widest first. Width per branch (ruling R28): one width for the whole run, no
+    necks; the trunk `width` when both pads take it, else a branch at the narrower pad's width (a track as wide as the
+    pad's narrow side keeps the pad's own clearance to its neighbours), then 0.75 and 0.5 of it where obstacles leave no
+    room, never below the board's minimum track width."""
+    acc = min(pad_min_dim(pa, layer), pad_min_dim(pb, layer))
+    if acc >= width - 1e-6:
+        return [width]
+    floor = min_track_mm(ctx)
+    return list(dict.fromkeys(max(floor, round(acc * s, 3)) for s in BRANCH_STEPS))
+
+
+PAD_INSET_MM = 0.05            # a run ends this far inside the pad edge
+
+
+def enter_pad(pts, pad, layer):
+    """pts (starting at `pad`'s centre) cut where the path leaves the pad, PAD_INSET_MM inside its edge: the run enters
+    the pad directly instead of running on to its centre (copper inside a pad adds nothing; laemp's switching nodes
+    were 5.01 mm centre to centre against a 5 mm limit, 2.65 mm pad edge to pad edge, ruling R28). The end stays
+    inside the pad, so the run is still joined to it."""
+    s_total = 0.0
+    for k in range(len(pts) - 1):
+        a, b = pts[k], pts[k + 1]
+        L = dist(a, b)
+        n = max(1, int(L / 0.01))
+        for i in range(1, n + 1):
+            q = (a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)
+            if not (pad.IsOnLayer(layer) and pad.HitTest(V(*q), 0)):
+                s_exit = s_total + L * i / n
+                cut = max(0.0, s_exit - PAD_INSET_MM)
+                return _cut_from(pts, cut)
+        s_total += L
+    return pts                                   # never leaves the pad (both ends in it): keep as it is
+
+
+def _cut_from(pts, s):
+    """The polyline pts without its first s mm."""
+    acc = 0.0
+    for k in range(len(pts) - 1):
+        a, b = pts[k], pts[k + 1]
+        L = dist(a, b)
+        if acc + L >= s:
+            f = (s - acc) / L if L > 1e-12 else 0.0
+            q = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+            return [q] + pts[k + 1:]
+        acc += L
+    return pts[-1:]
+
+
 def leg_grid(A, B, span):
     """Finest grid of GRIDS_MM whose search window fits grid_route's cell limit."""
     return next((g for g in GRIDS_MM if grid_cells(A, B, span, g) <= GRID_CELLS_MAX), GRIDS_MM[-1])
 
 
-def route_leg(ctx, net, pa, pb, allowed, width, obstacles=None, min_width=None):
-    """Route pad pa to pad pb on the first layer that works. Returns (True, '') or (False, reason).
-    Per layer it tries the track at `width`; then, where a pad is narrower than the track (fine pitch), the same
-    width with a neck of the pad's width at that pad (at most NECK_MM long); then, if min_width (the net's own
-    requirement) is below width, the same two at min_width. Long legs use a coarser search grid (leg_grid)."""
+def route_leg(ctx, net, pa, pb, allowed, width, obstacles=None):
+    """Route pad pa to pad pb on the first layer that works, as one run of one width (leg_widths). Returns (True, '')
+    or (False, reason). Long legs use a coarser search grid (leg_grid)."""
     layers = leg_layers(pa, pb, allowed)
     if not layers:
         return False, "%s (pads %s.%s and %s.%s share no allowed layer)" % (
@@ -202,34 +253,20 @@ def route_leg(ctx, net, pa, pb, allowed, width, obstacles=None, min_width=None):
     cls = netclass_of(ctx, net)
     span = dist(A, B)
     grid = leg_grid(A, B, span)
-    widths = [width] + ([min_width] if min_width and min_width < width - 1e-6 else [])
-    floor = min_track_mm(ctx)
     for layer in layers:
-        for w in widths:
-            tries, seen = [(None, None)], set()
-            for step in NECK_STEPS:
-                n = (neck_width(pa, layer, w, step, floor), neck_width(pb, layer, w, step, floor))
-                if n != (None, None) and n not in seen:
-                    seen.add(n)
-                    tries.append(n)
-            for na, nb in tries:
-                necked = (na, nb) != (None, None)
-                pts = grid_route(ctx, net, cls, layer, A, B, w, grid=grid, span=span, extra_obstacles=obstacles,
-                                 **({"neck_a": na, "neck_b": nb, "neck_len": NECK_MM} if necked else {}))
-                if not pts or _hits(pts[1:-1] if necked else pts, obstacles, w / 2.0):
-                    continue
-                seg_w = None
-                if necked:
-                    seg_w = [w] * (len(pts) - 1)
-                    seg_w[0], seg_w[-1] = na or w, nb or w
-                add_polyline(ctx, pa, layer, pts, w, seg_w)
-                return True, ""
+        for w in leg_widths(ctx, pa, pb, layer, width):
+            pts = grid_route(ctx, net, cls, layer, A, B, w, grid=grid, span=span, extra_obstacles=obstacles)
+            if not pts or _hits(pts, obstacles, w / 2.0):
+                continue
+            pts = enter_pad(pts, pa, layer)
+            pts = list(reversed(enter_pad(list(reversed(pts)), pb, layer)))
+            add_polyline(ctx, pa, layer, pts, w)
+            return True, ""
     why = "no route on %s" % ", ".join(ctx.b.GetLayerName(l) for l in layers)
     trapped = ["%s.%s inside rule area '%s' (no tracks on %s)" % (
         p.GetParentFootprint().GetReference(), p.GetNumber(), z.GetZoneName(), ctx.b.GetLayerName(l))
         for p in (pa, pb) for l in layers for z in [keepout_at(ctx, p, l)] if z is not None]
     return False, why + ("; pad %s" % "; pad ".join(dict.fromkeys(trapped)) if trapped else "")
-
 
 def keepout_at(ctx, pad, layer):
     """The no-tracks rule area (board or footprint level) that holds the pad's centre on `layer`, or None. A track
@@ -257,8 +294,18 @@ def route_net(ctx, net, allowed, width, log, obstacles=None, max_tries=6):
         # apart whenever pad 0 needed a via (a back-side pad of an LED net listed first, ruling R27)
         if len({uf.find(i) for i in range(n)}) == 1:
             break
-        cands = sorted((dist(pos[i], pos[j]), i, j) for i in range(n) for j in range(i + 1, n)
+        # a fine-pitch pad already joined keeps its one branch: a leg from another pad of its component comes first,
+        # else the next leg left the narrow pad alongside the first and had to stay narrow past the junction (R28)
+        size = {}
+        for k in range(n):
+            size[uf.find(k)] = size.get(uf.find(k), 0) + 1
+
+        def busy(k):
+            return size[uf.find(k)] > 1 and min(pad_min_dim(pads[k], l) for l in allowed if pads[k].IsOnLayer(l)) \
+                < width - 1e-6 if any(pads[k].IsOnLayer(l) for l in allowed) else False
+        cands = sorted((busy(i) + busy(j), dist(pos[i], pos[j]), i, j) for i in range(n) for j in range(i + 1, n)
                        if uf.find(i) != uf.find(j))
+        cands = [(d, i, j) for _b, d, i, j in cands]
         tried, done = {}, False
         for d, i, j in cands:
             key = (min(uf.find(i), uf.find(j)), max(uf.find(i), uf.find(j)))

@@ -10,6 +10,7 @@ import netroute  # noqa: E402
 import pcbnew as pn  # noqa: E402
 from rc_common import MM, P, V, dist, seg_point_dist  # noqa: E402
 from routelog import RouteLog  # noqa: E402
+import widthsnap  # noqa: E402
 
 NEAR_SWITCHING_MM = 10.0
 FB_RE = re.compile(r"(^|[^A-Za-z0-9])V?FB\d*([^A-Za-z0-9]|$)", re.I)
@@ -217,7 +218,7 @@ def route_sensitive(ctx, c):
         n_before = len(log.failed)
         allowed = netroute.allowed_layers(ctx, c, net)
         before = {id(t) for t in ctx.items}
-        netroute.route_net(ctx, net, allowed, netroute.class_width(ctx, net), log, obstacles=obs)
+        netroute.route_net(ctx, net, allowed, netroute.trunk_width(ctx, c, net), log, obstacles=obs)
         if len(log.failed) > n_before:
             # the script router has one layer and no vias: a net it cannot finish (crossing nets, laemp's display and
             # encoder lines) is left whole to Freerouting, its partial legs removed so they wall in no later net
@@ -228,4 +229,5 @@ def route_sensitive(ctx, c):
             log.failed[-1] = (n, why + "".join("; " + x for x in notes) + "; partial legs removed, left to Freerouting")
         elif notes:
             log.notes += notes
+    widthsnap.snap_ctx(ctx, c, own=True)                 # one width per run past every junction (ruling R28)
     return log

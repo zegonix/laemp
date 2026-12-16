@@ -134,7 +134,7 @@ class PowerTests(unittest.TestCase):
     def _pads(self, ctx, *refnums):
         return [next(f for f in ctx.fps if f.GetReference() == r).FindPadByNumber(n) for r, n in refnums]
 
-    def test_wide_track_necks_down_at_a_fine_pitch_pad(self):
+    def test_wide_track_at_a_fine_pitch_pad_is_one_branch_run(self):      # ruling R28: no necks
         board = testing.make_board(self.tmp, (30.0, 20.0), 2, {"Power": {"track_width": 0.8, "nets": ["SW"]}})
         qfn = ("Package_DFN_QFN", "QFN-16-1EP_3x3mm_P0.5mm_EP1.7x1.7mm")
         testing.add_fp(board, "U1", *qfn, (10, 10), nets={"1": "SW", "2": "X2", "16": "X16", "17": "GND"})
@@ -146,17 +146,7 @@ class PowerTests(unittest.TestCase):
         self.assertLess(pmin, 0.8)                             # a 0.8 mm track cannot leave the 0.5 mm pitch pad
         ok, why = netroute.route_leg(ctx, "SW", u1, r1, [pcbnew.F_Cu], 0.8)
         self.assertTrue(ok, why)
-        sw = _fx.tracks_of(ctx, "SW")
-        ws = sorted(round(pcbnew.ToMM(t.GetWidth()), 3) for t in sw)
-        self.assertEqual(ws[-1], 0.8)                          # the body keeps the full width
-        necks = [t for t in sw if pcbnew.ToMM(t.GetWidth()) < 0.8 - 1e-6]
-        self.assertTrue(necks)
-        for t in necks:                                        # only short necks at the fine-pitch pad, at its width
-            self.assertAlmostEqual(pcbnew.ToMM(t.GetWidth()), pmin, places=3)
-            self.assertLessEqual(pcbnew.ToMM(t.GetLength()), netroute.NECK_MM + 1e-6)
-            self.assertTrue(u1.HitTest(t.GetStart(), 0) or u1.HitTest(t.GetEnd(), 0))
-            # ... ending outside the pad: a neck ending on the pad is a pad-to-pad run to layout-gate, not a neck
-            self.assertFalse(u1.HitTest(t.GetStart(), 0) and u1.HitTest(t.GetEnd(), 0))
+        self.assertAlmostEqual(self._one_width(ctx, "SW"), pmin, places=3)   # the whole run at the pad's width
         self.assertTrue(_connected(ctx, "SW"))
         self._gate_widths_pass(ctx, "SW")
 
@@ -168,10 +158,17 @@ class PowerTests(unittest.TestCase):
         ctx.save(str(out))
         pro = Path(ctx.b.GetFileName()).with_suffix(".kicad_pro")
         out.with_suffix(".kicad_pro").write_bytes(pro.read_bytes())
-        r = widths.check_min_width(gatectx.GateCtx(out), _fx.cons())
-        self.assertEqual([o for o in r.offenders if o.what == net], [])
+        g = gatectx.GateCtx(out)
+        for check in (widths.check_min_width, widths.check_mixed):          # width per branch (ruling R28)
+            r = check(g, _fx.cons())
+            self.assertEqual([o for o in r.offenders if o.what == net], [], check.__name__)
 
-    def test_neck_narrower_than_the_pad_when_the_pad_width_does_not_fit(self):     # laemp U2.4 -> D1.2 (WSON-6)
+    def _one_width(self, ctx, net):
+        ws = {round(pcbnew.ToMM(t.GetWidth()), 3) for t in _fx.tracks_of(ctx, net)}
+        self.assertEqual(len(ws), 1, ws)
+        return ws.pop()
+
+    def test_branch_narrower_than_the_pad_when_the_pad_width_does_not_fit(self):   # laemp U2.4 -> D1.2 (WSON-6)
         board = testing.make_board(self.tmp, (30.0, 20.0), 2, {"Power": {"track_width": 0.8, "nets": ["SW"]}})
         son = ("Package_SON", "WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm")
         testing.add_fp(board, "U1", *son, (10, 10), nets={"1": "X1", "2": "X2", "3": "GND", "4": "SW", "5": "X5",
@@ -182,15 +179,11 @@ class PowerTests(unittest.TestCase):
         u1, d1 = self._pads(ctx, ("U1", "4"), ("D1", "2"))
         A, B = rc_common.P(u1.GetPosition()), rc_common.P(d1.GetPosition())
         pmin = rc_common.pad_min_dim(u1, pcbnew.F_Cu)
-        self.assertIsNone(rc_common.grid_route(ctx, "SW", "Power", pcbnew.F_Cu, A, B, 0.8, span=rc_common.dist(A, B),
-                                               neck_a=pmin))          # a neck as wide as the pad hits the neighbours
+        self.assertIsNone(rc_common.grid_route(ctx, "SW", "Power", pcbnew.F_Cu, A, B, pmin,
+                                               span=rc_common.dist(A, B)))      # a run as wide as the pad does not fit
         ok, why = netroute.route_leg(ctx, "SW", u1, d1, [pcbnew.F_Cu], 0.8)
         self.assertTrue(ok, why)
-        sw = _fx.tracks_of(ctx, "SW")
-        self.assertIn(0.8, {round(pcbnew.ToMM(t.GetWidth()), 3) for t in sw})
-        neck = [t for t in sw if pcbnew.ToMM(t.GetWidth()) < 0.8 - 1e-6]
-        self.assertTrue(neck and all(pcbnew.ToMM(t.GetWidth()) < pmin and pcbnew.ToMM(t.GetLength()) <= 1.2 + 1e-6
-                                     for t in neck))
+        self.assertLess(self._one_width(ctx, "SW"), pmin)       # one run, narrower than the pad where it must be
         self._gate_widths_pass(ctx, "SW")
 
     def test_neck_leaves_a_middle_pin_away_from_the_pocket(self):     # laemp U5.2 (SOT-23-6 middle pin) -> L1.1
@@ -214,7 +207,7 @@ class PowerTests(unittest.TestCase):
         self.assertTrue(ok, why)
         uf = netroute.components(ctx, "SW", [u5, l1])
         self.assertEqual(uf.find(0), uf.find(1))
-        self.assertIn(0.8, {round(pcbnew.ToMM(t.GetWidth()), 3) for t in _fx.tracks_of(ctx, "SW")})
+        self.assertLessEqual(self._one_width(ctx, "SW"), rc_common.pad_min_dim(u5, pcbnew.B_Cu) + 1e-6)
         self._gate_widths_pass(ctx, "SW")
 
     def test_two_legs_from_one_fine_pitch_pad_pass_the_gate(self):    # laemp U5.2 -> L1.1 and U5.2 -> C2.2
@@ -242,7 +235,27 @@ class PowerTests(unittest.TestCase):
         self.assertTrue(ok, why)
         self._gate_widths_pass(ctx, "SW")                    # two necks meeting at one node are a thin run
 
-    def test_leg_falls_back_to_the_net_own_width(self):
+    def test_run_enters_each_pad_at_its_edge(self):                    # ruling R28 (laemp switch nodes 5.01 -> 2.65 mm)
+        board = testing.make_board(self.tmp, (30.0, 20.0), 2, None)
+        cap = ("Capacitor_SMD", "C_1206_3216Metric")
+        testing.add_fp(board, "C1", *cap, (6, 10), nets={"2": "A"})
+        testing.add_fp(board, "C2", *cap, (20, 10), nets={"1": "A"})
+        ctx = rc_common.Ctx(str(board))
+        import netroute
+        c1, c2 = self._pads(ctx, ("C1", "2"), ("C2", "1"))
+        ok, why = netroute.route_leg(ctx, "A", c1, c2, [pcbnew.F_Cu], 0.5)
+        self.assertTrue(ok, why)
+        trk = _fx.tracks_of(ctx, "A")
+        ends = [p for t in trk for p in (t.GetStart(), t.GetEnd())]
+        for pad in (c1, c2):
+            inside = [p for p in ends if pad.HitTest(p, 0)]
+            self.assertTrue(inside)                                         # still joined to the pad ...
+            self.assertFalse(any(rc_common.dist(rc_common.P(p), rc_common.P(pad.GetPosition())) < 0.2 for p in inside))
+        span = rc_common.dist(rc_common.P(c1.GetPosition()), rc_common.P(c2.GetPosition()))
+        self.assertLess(sum(pcbnew.ToMM(t.GetLength()) for t in trk), span - 1.0)   # ... without the copper in the pads
+        self.assertTrue(_connected(ctx, "A"))
+
+    def test_trunk_leg_never_falls_back_to_another_width(self):         # ruling R28: one width per trunk
         board = testing.make_board(self.tmp, (30.0, 20.0), 2, None)
         testing.add_fp(board, "R1", *R06, (6, 10), nets={"2": "A"})
         testing.add_fp(board, "R2", *R06, (20, 10), nets={"1": "A", "2": "Y"})
@@ -253,9 +266,7 @@ class PowerTests(unittest.TestCase):
         r1, r2 = self._pads(ctx, ("R1", "2"), ("R2", "1"))
         ok, why = netroute.route_leg(ctx, "A", r1, r2, [pcbnew.F_Cu], 0.8)
         self.assertFalse(ok)                                   # 0.8 + 2 x 0.2 clearance does not fit the gap
-        ok, why = netroute.route_leg(ctx, "A", r1, r2, [pcbnew.F_Cu], 0.8, min_width=0.2)
-        self.assertTrue(ok, why)
-        self.assertEqual({round(pcbnew.ToMM(t.GetWidth()), 3) for t in _fx.tracks_of(ctx, "A")}, {0.2})
+        self.assertEqual(_fx.tracks_of(ctx, "A"), [])           # and no narrower run instead: the leg is left open
 
     def test_long_leg_uses_a_coarser_grid(self):
         board = testing.make_board(self.tmp, (100.0, 30.0), 2, None)

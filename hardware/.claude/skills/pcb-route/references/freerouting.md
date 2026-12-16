@@ -47,6 +47,13 @@ move-and-reroute procedure in `kicad-route-cleanup/references/move-and-reroute.m
   copper of stages 1-5, and says so in `route.md` (no exit 2). Per run, `route.md` names the pass whose session was
   imported, the best pass and why Freerouting stopped. Location: `PCBKIT_FREEROUTING` (when set it must exist) or
   `%USERPROFILE%\tools\freerouting\freerouting-cli.exe`; missing means exit code 2.
+- **Widths (ruling R28, width per branch).** Every net gets its trunk width in the DSN (its class is split like the
+  layer restrictions, `(width ...)` set): the net rule's width, else the class width, and at least 0.5 mm for pour
+  nets, so GND never comes back at the 0.2 mm Default width. Freerouting's `--router.automatic_neckdown` stays on:
+  turned off (`=false`, the key exists) it left 25 connections open after 3 passes on laemp against 16 with it on,
+  because it cannot enter fine-pitch pins at full width. Its necks are not kept: after import (and again after the
+  clean-up) `widthsnap.py` gives every run one width, the trunk or, for a run ending on a narrower pad, that pad's
+  width; narrowing is always clearance-safe, a run that cannot be widened is listed in route.md, never forced.
 - **Up to three runs, the best one kept.** Freerouting is not deterministic. A run that leaves links open is
   repeated on the best board so far (a run that made things worse is dropped, the next starts from the best one);
   every run's board is kept in `DIR/freerouting-<n>/`, and the one with the fewest open links goes on.
