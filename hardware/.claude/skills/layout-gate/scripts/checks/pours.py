@@ -1,4 +1,4 @@
-﻿"""Pour checks: every rule layer has a filled zone, fed pads are covered, one-piece pours are one piece, necks are wide."""
+"""Pour checks: every rule layer has a filled zone, fed pads are covered, one-piece pours are one piece, necks are wide."""
 import sys
 
 sys.dont_write_bytecode = True
@@ -98,6 +98,28 @@ def _fed_pads(g, rule, blocks):
     return [p for p in pads if p.GetParentFootprint().GetReference() in members]
 
 
+def _pieces_reach_plane(g, r, lid, name, fill):
+    """On a layer that may be pieces (not in one_piece_layers): every pad of the net in the fill must be connected to
+    the net's zone on a one-piece layer (the plane), through vias or tracks. One offender per cut-off pad."""
+    board = g.board
+    board.BuildConnectivity()
+    con = board.GetConnectivity()
+    joined = set()
+    for z in board.Zones():
+        if not z.GetIsRuleArea() and z.GetNetname() == r.net and any(
+                board.GetLayerName(l) in r.one_piece_layers for l in z.GetLayerSet().CuStack()):
+            joined |= {i.m_Uuid.AsString() for i in con.GetConnectedItems(z)}
+    out = []
+    for p in g.pads_of_net(r.net):
+        if not p.IsOnLayer(lid) or not _touches(fill, _pad_poly(p, lid, COVER_EPS_MM)):
+            continue
+        if p.m_Uuid.AsString() not in joined:
+            x, y = P(p.GetPosition())
+            out.append(Offender(r.net, round(x, 3), round(y, 3), "pad %s.%s: its %s piece on %s does not reach %s" % (
+                p.GetParentFootprint().GetReference(), p.GetNumber(), r.net, name, "/".join(r.one_piece_layers))))
+    return out
+
+
 def check_pours(g, c):
     """Per rule layer: a zone exists and has a fill; one_piece when set. A block pour (feeds_blocks) also needs every
     fed pad covered and the fed pads joined at min_neck_mm. A whole-board pour (no feeds_blocks) skips the per-pad
@@ -125,10 +147,12 @@ def check_pours(g, c):
                     uncovered.append(p)
                     offenders.append(Offender(r.net, round(x, 3), round(y, 3), "pad %s.%s not covered by the %s fill on %s" % (
                         p.GetParentFootprint().GetReference(), p.GetNumber(), r.net, name)))
-            if r.one_piece and fill.OutlineCount() > 1:
+            if r.one_piece_on(name) and fill.OutlineCount() > 1:
                 x, y = P(fill.Outline(1).CPoint(0))
                 offenders.append(Offender(r.net, round(x, 3), round(y, 3), "%s fill on %s is %d pieces, must be one" % (
                     r.net, name, fill.OutlineCount())))
+            if getattr(r, "one_piece_layers", None) and name not in r.one_piece_layers:
+                offenders += _pieces_reach_plane(g, r, lid, name, fill)
             covered = [p for p in pads if p not in uncovered]
             if len(covered) > 1 and not neck_ok(fill, covered, r.min_neck_mm):
                 x, y = P(covered[0].GetPosition())

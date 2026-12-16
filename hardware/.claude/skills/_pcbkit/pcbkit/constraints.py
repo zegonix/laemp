@@ -1,4 +1,4 @@
-﻿import sys
+import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -93,6 +93,15 @@ class PourRule:
     one_piece: bool
     priority: int
     source: Optional[Source]
+    # the layers that must be one piece (e.g. only the solid In1.Cu plane); None: `one_piece` holds for every layer.
+    # On the other layers the fill may be pieces, as long as every piece with a pad reaches a one-piece layer.
+    one_piece_layers: Optional[List[str]] = None
+
+    def one_piece_on(self, layer):
+        """True when the fill on `layer` must be one piece."""
+        if self.one_piece_layers is not None:
+            return layer in self.one_piece_layers
+        return bool(self.one_piece)
 
 
 @dataclass
@@ -148,6 +157,9 @@ def save_constraints(c, path):
     for k in data.get("keep_near") or []:
         if k.get("to_pads") is None:
             k.pop("to_pads", None)                  # single-pad rules keep their old shape in the file
+    for p in data.get("pours") or []:
+        if p.get("one_piece_layers") is None:
+            p.pop("one_piece_layers", None)         # so do pours without per-layer one-piece rules
     Path(path).write_text(
         yaml.safe_dump(data, sort_keys=False, default_flow_style=False, allow_unicode=True),
         encoding="utf-8")
@@ -175,8 +187,8 @@ def load_constraints(path):
     return Constraints(**kwargs)
 
 
-_NULLABLE = {"current_a", "layers_allowed", "side", "sw_net", "to_pads"}
-_LIST_FIELDS = {"members", "pads", "feeds_blocks", "layers", "forbidden_netclasses", "to_pads"}
+_NULLABLE = {"current_a", "layers_allowed", "side", "sw_net", "to_pads", "one_piece_layers"}
+_LIST_FIELDS = {"members", "pads", "feeds_blocks", "layers", "forbidden_netclasses", "to_pads", "one_piece_layers"}
 
 
 def _lst(v):
@@ -284,6 +296,9 @@ def validate(c, board_refs, board_nets, board_pads=None):
         w = f"pour {p.net}"
         src(w, p)
         net(w, p.net)
+        for ly in _lst(getattr(p, "one_piece_layers", None)):
+            if ly not in _lst(p.layers):
+                errs.append(f"{w}: one_piece_layers names {ly}, not one of its layers {list(_lst(p.layers))}")
     for h in c.heat:
         w = f"heat {h.ref}"
         src(w, h)

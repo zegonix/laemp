@@ -93,6 +93,33 @@ class PourTests(unittest.TestCase):
         self.assertFalse(r.passed)
         self.assertTrue(any("pieces" in o.detail for o in r.offenders))
 
+    def test_one_piece_only_on_the_plane_layer(self):                       # ruling R28 (laemp GND)
+        board = self.mk(layers=4)
+        testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "GND"})
+        testing.add_fp(board, "RB", *R, (30, 10), nets={"1": "GND"})
+        _fx.add_filled_zone(board, "GND", "F.Cu", _fx.rect(5, 5, 35, 15),
+                            fills=[_fx.rect(7, 7, 13, 13), _fx.rect(27, 7, 33, 13)])     # two pieces on F.Cu
+        _fx.add_filled_zone(board, "GND", "In1.Cu", _fx.rect(5, 5, 35, 15))
+        import pcbnew as pn
+
+        def via(b):
+            v = pn.PCB_VIA(b)
+            v.SetViaType(pn.VIATYPE_THROUGH)
+            v.SetPosition(testing._vec(12, 12))                             # RA's piece reaches In1, RB's does not
+            v.SetWidth(pn.FromMM(0.6))
+            v.SetDrill(pn.FromMM(0.3))
+            v.SetNet(testing._net(b, "GND"))
+            b.Add(v)
+        testing._edit(board, via)
+        rule = PourRule("GND", ["F.Cu", "In1.Cu"], 0.5, [], True, 0, _fx.SRC, ["In1.Cu"])
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(rule))
+        details = [o.detail for o in r.offenders]
+        self.assertFalse(any("pieces, must be one" in d for d in details), details)     # F.Cu may be pieces
+        self.assertEqual(details, ["pad RB.1: its GND piece on F.Cu does not reach In1.Cu"])
+        rule.one_piece_layers = None                                         # the old rule: every layer one piece
+        r = pours.check_pours(gatectx.GateCtx(board), self.cons(rule))
+        self.assertTrue(any("GND fill on F.Cu is 2 pieces, must be one" in o.detail for o in r.offenders))
+
     def test_missing_zone_on_rule_layer_fails(self):
         board = self.mk()
         testing.add_fp(board, "RA", *R, (10, 10), nets={"1": "VOUT"})

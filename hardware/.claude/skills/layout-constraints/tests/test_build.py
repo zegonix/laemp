@@ -172,6 +172,28 @@ class BoardRulesTest(unittest.TestCase):
             (pour,) = board_rules.load(p)["pours"]
         self.assertEqual((pour.min_neck_mm, pour.one_piece, pour.priority, pour.feeds_blocks),
                          (1.0, True, 0, []))
+        self.assertIsNone(pour.one_piece_layers)
+        self.assertTrue(pour.one_piece_on("In1.Cu"))
+
+    def test_one_piece_layers(self):                                     # pcb-route ruling R28 (laemp GND)
+        from pcbkit import constraints as cons
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "b.yaml"
+            p.write_text("pours:\n  - {net: GND, layers: [F.Cu, In1.Cu, B.Cu], one_piece_layers: [In1.Cu]}\n",
+                         encoding="utf-8")
+            (pour,) = board_rules.load(p)["pours"]
+            self.assertEqual(pour.one_piece_layers, ["In1.Cu"])
+            self.assertEqual([pour.one_piece_on(l) for l in ("F.Cu", "In1.Cu", "B.Cu")], [False, True, False])
+            out = Path(d) / "c.yaml"
+            cons.save_constraints(cons.Constraints(board="b", pours=[pour]), out)
+            (back,) = cons.load_constraints(out).pours
+            self.assertEqual(back.one_piece_layers, ["In1.Cu"])
+            pour.one_piece_layers = ["In2.Cu"]                               # not one of the pour's layers
+            errs = cons.validate(cons.Constraints(board="b", pours=[pour]), set(), {"GND"})
+            self.assertTrue(any("one_piece_layers names In2.Cu" in e for e in errs), errs)
+            pour.one_piece_layers = None                                     # unset: not written, old shape kept
+            cons.save_constraints(cons.Constraints(board="b", pours=[pour]), out)
+            self.assertNotIn("one_piece_layers", out.read_text(encoding="utf-8"))
 
 
 class StackTest(unittest.TestCase):

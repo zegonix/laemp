@@ -96,7 +96,11 @@ def load(path):
                           min_neck_mm=float(d.get("min_neck_mm", DEFAULT_NECK_MM)),
                           feeds_blocks=list(d.get("feeds_blocks") or []),
                           one_piece=bool(d.get("one_piece", True)), priority=int(d.get("priority", 0)),
-                          source=SOURCE)
+                          source=SOURCE,
+                          # only these layers must be one piece (e.g. [In1.Cu], the solid plane); the others may be
+                          # pieces as long as every piece with a pad reaches one of them
+                          one_piece_layers=(list(d["one_piece_layers"]) if d.get("one_piece_layers") is not None
+                                            else None))
                  for d in _items(data, "pours")]
     except (TypeError, ValueError) as ex:
         if str(ex).startswith("board_rules.yaml"):

@@ -7,7 +7,7 @@ source kind `user` and win over generated ones.
 |---|---|---|
 | `currents` | `{net: amps}` | worst-case current per power net; `null` or `TBD` keeps it TBD. Sizes the track width (IPC-2221) |
 | `layers` | list of `{layer, no_tracks, forbidden_netclasses}` | per-layer routing restrictions |
-| `pours` | list of `{net, layers, min_neck_mm, feeds_blocks, one_piece, priority}` | copper pours the agent must make. Defaults: `min_neck_mm` 1.0, `feeds_blocks` [], `one_piece` true, `priority` 0 |
+| `pours` | list of `{net, layers, min_neck_mm, feeds_blocks, one_piece, one_piece_layers, priority}` | copper pours the agent must make. Defaults: `min_neck_mm` 1.0, `feeds_blocks` [], `one_piece` true, `priority` 0. `one_piece_layers` (optional, a subset of `layers`): only these layers must be one piece, e.g. `[In1.Cu]` for a solid GND plane; on the other layers the fill may be pieces, as long as every piece with a pad reaches one of these layers (layout-gate checks both). Without it, `one_piece` holds for every layer |
 | `sides` | `{block id: F or B}` | board side for a block (block id = anchor ref) |
 | `sensitive` | list of refs | parts kept away from switching nodes and inductors, like MCU blocks |
 | `fixed` | list of refs | parts that must not move (added to footprints already locked on the board) |
