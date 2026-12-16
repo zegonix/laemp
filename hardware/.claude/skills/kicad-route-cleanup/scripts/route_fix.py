@@ -261,6 +261,35 @@ def pass_angles(run):
 
 
 # ------------------------------------------------------------------------------------------------ unify
+def branch_cap(ch, cw):
+    """With --neck 0 (width per branch, no necks; pcb-route ruling R28): a run ending on a pad narrower than the class
+    width is a branch, one width no wider than that pad. Returns that pad width, or None for a trunk run."""
+    acc = [pad_min_dim(ch.term[k][1], ch.layer) for k in (0, 1) if ch.term[k][0] == "pad"]
+    return min(acc) if acc and min(acc) < cw - 1e-4 else None
+
+
+def _unify_branch(run, ch, ws, cap):
+    """One width for a branch run: the widest of cap and the STEPS below it that fits, never below its narrowest."""
+    ctx = run.ctx
+    if max(ws) - min(ws) < 1e-4 and ws[0] <= cap + 1e-4:
+        return None
+    cands = sorted({round(cap, 3)} | {s for s in STEPS if min(ws) - 1e-4 <= s <= cap + 1e-4} | {round(min(min(ws), cap), 3)},
+                   reverse=True)
+    for W in cands:
+        undo, ok = [], True
+        for s, w in zip(ch.segs, ws):
+            if abs(w - W) <= 1e-4:
+                continue
+            s.SetWidth(MM(W)); undo.append((s, w))
+            if W > w + 1e-4 and not ctx.track_clear(s):
+                ok = False; break
+        if ok:
+            return W
+        for s, w in reversed(undo):
+            s.SetWidth(MM(w))
+    return None
+
+
 def pass_unify(run):
     ctx, n, neck = run.ctx, 0, run.args.neck
     g = ctx.build_graph()
@@ -268,6 +297,15 @@ def pass_unify(run):
         if any(s.IsLocked() for s in ch.segs):
             continue
         ws = ch.widths(); cw = ctx.class_width(ch.segs[0])
+        cap = branch_cap(ch, cw) if neck <= 0 else None
+        if cap is not None:
+            if not run.region_ok(ch.pts):
+                continue
+            W = _unify_branch(run, ch, ws, cap)
+            if W is not None:
+                ctx.record("unify", "width", ch.net, ch.layer, ch.pts, f"{sorted(set(round(w, 3) for w in ws))} -> {W} (branch)")
+                n += 1
+            continue
         L = [dist(ch.pts[i], ch.pts[i + 1]) for i in range(len(ch.segs))]
         pad_end = {}
         if ch.term[0][0] == "pad":
@@ -297,7 +335,7 @@ def pass_unify(run):
                 if ctx.track_clear(s):
                     continue
                 s.SetWidth(MM(ws[i])); undo.pop()
-                if i in pad_end and split_neck(run, ch, i, pad_end[i], W, ws[i], undo):
+                if neck > 0 and i in pad_end and split_neck(run, ch, i, pad_end[i], W, ws[i], undo):
                     continue
                 ok = False; break
             if ok:
@@ -371,6 +409,9 @@ def pass_reroute(run):
         if any(id(s) in g.anchored or s.IsLocked() for s in ch.segs) or "free" in (ch.term[0][0], ch.term[1][0]):
             continue
         pts, ws = ch.pts, ch.widths(); cw = ctx.class_width(ch.segs[0])
+        cap = branch_cap(ch, cw) if a.neck <= 0 else None
+        if cap is not None:
+            cw = cap                                     # a branch: its width is the pad's, not the class width
         lo, hi = 0, len(pts) - 1
         if ch.term[0][0] == "pad" and ws[0] < max(ws) - 1e-4 and dist(pts[0], pts[1]) <= a.neck:
             lo = 1
@@ -383,7 +424,7 @@ def pass_reroute(run):
         mixed, under = max(body) - min(body) > 1e-4, min(body) < cw - 1e-4
         detour = span - direct > 2.0 and span > 1.3 * direct
         if mixed or under or detour:
-            targets.append((ch, lo, hi, max(cw, max(body)), span))
+            targets.append((ch, lo, hi, cap if cap is not None else max(cw, max(body)), span))
     targets.sort(key=lambda x: x[4])
     for ch, lo, hi, W, span in targets:
         if time.time() - t0 > a.time_budget:
@@ -393,7 +434,8 @@ def pass_reroute(run):
             continue
         A, B = ch.pts[lo], ch.pts[hi]
         path = None
-        for w_try in [s for s in [W] + STEPS if s <= W + 1e-6 and s >= max(ch.widths()[lo:hi]) - 1e-6][:3]:
+        floor = min(W, max(ch.widths()[lo:hi]))             # a branch (W = its pad width) may come out narrower
+        for w_try in [s for s in [W] + STEPS if s <= W + 1e-6 and s >= floor - 1e-6][:3]:
             path = astar(ctx, ch, A, B, w_try, a.grid, span)
             if path:
                 W = w_try; break
@@ -611,7 +653,7 @@ if __name__ == "__main__":
     ap.add_argument("--out", help="output board (default: overwrite input)")
     ap.add_argument("--fixes", help="write the list of applied fixes (JSON)")
     ap.add_argument("--avoid", help="JSON list of [x, y] points: no fix may touch within 1 mm of these")
-    ap.add_argument("--neck", type=float, default=1.2, help="max length of a narrower neck at a pad (mm)")
+    ap.add_argument("--neck", type=float, default=1.2, help="max length of a narrower neck at a pad (mm); 0: no necks, width per branch (pcb-route)")
     ap.add_argument("--step", type=float, default=0.1, help="clearance sampling step (mm)")
     ap.add_argument("--window", type=int, default=14, help="straighten: max vertices skipped per shortcut")
     ap.add_argument("--chamfer90", action="store_true", help="angles: also chamfer 90-degree corners")

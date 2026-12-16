@@ -90,8 +90,10 @@ $py = "C:\Program Files\KiCad\10.0\bin\python.exe"     # adjust for other KiCad 
 - **One width per trace.** A trace (chain) runs between pads, vias and junctions. Target width = the larger
   of the net-class width and the widest width already in the trace; if that doesn't fit, the next smaller
   standard width, but never thinner than what is there. A segment entering a fine-pitch pad may stay
-  narrower for at most `--neck` mm (it is split so only that piece stays thin). If no single width fits,
-  the trace is left alone and reported.
+  narrower for at most `--neck` mm (it is split so only that piece stays thin). With `--neck 0` (what pcb-route
+  passes: width per branch, no necks) nothing is split: a run ending on a pad narrower than the class width gets
+  one width no wider than that pad, the others one width. If no single width fits, the trace is left alone and
+  reported.
 - **Straighten** shortcuts runs of vertices with the shortest clear straight or 45° dogleg path and keeps a
   change only if it saves at least 0.3 mm or 2 %.
 - **Reroute** targets traces that are mixed-width, under class width or detouring. It rips up one trace at a
