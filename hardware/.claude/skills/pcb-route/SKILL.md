@@ -94,3 +94,22 @@ post-clean leave it alone. Details of the Freerouting handling: `references/free
   gate report; ask the user for the current instead of letting it pass as checked.
 - Passives smaller than 0603 are not wanted on laemp; a route that only works with smaller parts is a placement
   problem.
+
+## Known limits (as of 2026-12-16)
+
+On laemp (99 footprints, 4 layers) the best run (R28) still ended with exit 1, so no candidate was applied:
+
+- **Open connections remain.** 8 connections stayed open, mostly around a dense buck (+24V input, BOOT, RT,
+  +15V). The stages route switching legs, power and signals one net at a time, without rip-up between nets.
+  Freerouting gets what is left, and a crowded IC can end up with no way out. Treat exit 1 with unconnected items
+  as "finish by hand or re-place", never as a candidate to apply.
+- **Branch current is a model.** A branch's current is the net current split evenly over the fed parts
+  downstream. Pins of one part on the same net are not split yet: each VIN pin of a three-pin VIN part gets the
+  part's whole current, so the gate can demand widths its fine-pitch pads can't take. Check the branch table in
+  route.md before trusting a width finding on such a pad.
+- **Freerouting's neck-down stays on.** Turned off, it can't enter 0.5 mm-pitch pins at full width
+  (25 open against 16 on laemp). Its necks are snapped to one width per run afterwards. That can leave a whole
+  run narrower than its class where there is no room to widen it, and the width gate reports it.
+- **The clean-up's reroute** can occasionally leave an in-between width (seen once: 0.45 mm); the width gate
+  catches it.
+- **Silkscreen is out of scope**: update the board's silk waiver counts from the final DRC.
