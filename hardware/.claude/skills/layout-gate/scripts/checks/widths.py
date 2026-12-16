@@ -1,90 +1,66 @@
-﻿"""Track width checks: per-net minimum width and mixed widths inside one run."""
+"""Track width checks, width per branch (ruling R28, see branchwidth): every run (copper between a pad, a junction or
+a via) has one width; a trunk run is exactly its net's trunk width; a branch run (ending on a pad narrower than the
+trunk) is no wider than that pad and, when the net's current is known, at least what the branch's share needs."""
 import sys
 
 sys.dont_write_bytecode = True
 
 import gatectx  # noqa: E402,F401  (sets up sys.path for pcbkit / rc_common)
+import branchwidth as bw  # noqa: E402
 from pcbkit.results import CheckResult, Offender  # noqa: E402
-from rc_common import P, U, dist, key, pad_min_dim  # noqa: E402
+from rc_common import U  # noqa: E402
 
-EPS_MM = 1e-3
-
-
-def _wide_at(g):
-    """{(net, layer, point key): widest track width (mm) with an end at that point}, and the same per (net, key) over
-    every layer (a via joins the layers)."""
-    per_layer, any_layer = {}, {}
-    for t in g.rc.tracks():
-        w = U(t.GetWidth())
-        for p in (P(t.GetStart()), P(t.GetEnd())):
-            k = (t.GetNetname(), t.GetLayer(), key(p))
-            per_layer[k] = max(per_layer.get(k, 0.0), w)
-            k2 = (t.GetNetname(), key(p))
-            any_layer[k2] = max(any_layer.get(k2, 0.0), w)
-    return per_layer, any_layer
+EPS_MM = bw.EPS_MM
 
 
-def _body_beyond(ch, end, need, wide):
-    """True when the copper the chain meets at its `end` (0 first, 1 last) is at least `need` wide: a T on a wide
-    track, a junction with a wide track, or a via with a wide track on any layer."""
-    kind, item = ch.term[end]
-    pt = ch.pts[0] if end == 0 else ch.pts[-1]
-    per_layer, any_layer = wide
-    if kind == "T":
-        return U(item.GetWidth()) >= need - EPS_MM
-    if kind == "junction":                       # the thin segment itself is below need, so a hit is another track
-        return per_layer.get((ch.net, ch.layer, key(pt)), 0.0) >= need - EPS_MM
-    if kind == "via":
-        c, r = P(item.GetPosition()), U(item.GetWidth(ch.layer)) / 2 + EPS_MM
-        return any(w >= need - EPS_MM for (n, k), w in any_layer.items() if n == ch.net and dist(k, c) <= r)
-    return False
+def _end_pads(ch):
+    return [ch.term[k][1] for k in (0, 1) if ch.term[k][0] == "pad"]
 
 
-def is_width_neck(g, ch, i, need, wide):
-    """Segment i of chain ch may be thinner than `need`: it is an end segment no longer than the neck length, it touches
-    a pad whose smaller dimension is below `need` (a fine-pitch pad a full-width track cannot enter), and the run has a
-    body at >= `need`: another segment of the chain, or the copper it joins at its far end. A thin pad-to-pad run between
-    big pads, or a run that is thin all along, is not a neck."""
-    n = len(ch.segs)
-    if dist(ch.pts[i], ch.pts[i + 1]) > g.neck:
-        return False
-    for end, idx in ((0, 0), (1, n - 1)):
-        if i != idx or ch.term[end][0] != "pad":
-            continue
-        if pad_min_dim(ch.term[end][1], ch.layer) >= need - EPS_MM:
-            continue
-        others = [s for j, s in enumerate(ch.segs) if j != i]
-        if any(U(s.GetWidth()) >= need - EPS_MM for s in others):
-            return True
-        if n == 1 and _body_beyond(ch, 1 - end, need, wide):
-            return True
-    return False
+def _inside_one_pad(ch):
+    """Copper wholly inside one pad (both ends on the same pad, e.g. a track's last stretch to the pad centre) is part
+    of the pad, not a run of its own."""
+    a, b = ch.term
+    return a[0] == "pad" and b[0] == "pad" and a[1].m_Uuid.AsString() == b[1].m_Uuid.AsString()
 
 
 def check_min_width(g, c):
-    """Every track segment is at least its net's required width. Required width is NetRule.min_width_mm; for a
-    net without a rule, or with unknown current (TBD), it is the net-class width. Only true necks at fine-pitch pads are
-    exempt (see is_width_neck); kicad-route-cleanup's looser is_neck is not used here."""
-    rules = {n.net: n for n in c.nets}
-    offenders, notes, tbd_seen = [], [], set()
-    n_seg = 0
-    wide = _wide_at(g)
+    """Per run: a trunk run is exactly the trunk width (rule width from the current, else the class width; a pour net
+    at least 0.5 mm), so a 0.2 mm Freerouting default on GND or a stray 0.891 piece fails; a branch run is no wider than
+    its pad. A branch whose pad cannot take its current share at the widest width that fits is a finding naming the
+    pad. One offender per run (the first wrong segment)."""
+    offenders, notes, tbd_seen, found = [], [], set(), set()
     for ch in g.chains():
-        rule = rules.get(ch.net)
+        if _inside_one_pad(ch):
+            continue
+        rule = next((r for r in c.nets if r.net == ch.net), None)
         if rule is not None and rule.current_a is None:
             tbd_seen.add(ch.net)
+        kind, lo, hi, pad = bw.run_limits(c, ch.net, g.class_width(ch.net), _end_pads(ch), ch.layer)
+        layer = g.board.GetLayerName(ch.layer)
         for i, seg in enumerate(ch.segs):
-            n_seg += 1
             w = U(seg.GetWidth())
-            if rule is not None and rule.current_a is not None:
-                need = float(rule.min_width_mm)
-            else:
-                need = g.class_width(ch.net)
-            if w < need - EPS_MM and not is_width_neck(g, ch, i, need, wide):
-                x, y = ch.pts[i]
-                offenders.append(Offender(ch.net, round(x, 3), round(y, 3),
-                                          "width %.3f mm < required %.3f mm on %s"
-                                          % (w, need, g.board.GetLayerName(ch.layer))))
+            x, y = ch.pts[i]
+            if kind == "trunk" and abs(w - hi) > EPS_MM:
+                offenders.append(Offender(ch.net, round(x, 3), round(y, 3), "width %.3f mm, the %s trunk is %.3f mm "
+                                          "(one width per trunk) on %s" % (w, ch.net, hi, layer)))
+                break
+            if kind == "branch" and w > hi + EPS_MM:
+                offenders.append(Offender(ch.net, round(x, 3), round(y, 3), "width %.3f mm on the branch to pad %s, "
+                                          "wider than the %.3f mm the pad takes, on %s" % (w, bw.pad_name(pad), hi, layer)))
+                break
+            if kind == "branch" and hi >= lo - EPS_MM and w < lo - EPS_MM:
+                offenders.append(Offender(ch.net, round(x, 3), round(y, 3), "width %.3f mm on the branch to pad %s, "
+                                          "below the %.3f mm its current share needs, on %s"
+                                          % (w, bw.pad_name(pad), lo, layer)))
+                break
+        if kind == "branch" and hi < lo - EPS_MM and (ch.net, bw.pad_name(pad)) not in found:
+            found.add((ch.net, bw.pad_name(pad)))
+            amps, how = bw.branch_current(c, ch.net)
+            x, y = ch.pts[0]
+            offenders.append(Offender(ch.net, round(x, 3), round(y, 3), "pad %s takes at most %.3f mm, its branch "
+                                      "needs %.3f mm for %.3g A (%s): finding, no neck"
+                                      % (bw.pad_name(pad), hi, lo, amps, how)))
     for net in sorted(set(c.tbd)):
         if net in tbd_seen:
             notes.append("TBD current on %s: checked at net-class width" % net)
@@ -95,10 +71,15 @@ def check_min_width(g, c):
 
 
 def check_mixed(g, c):
-    """Zero mixed-width runs, except short necks at fine-pitch pads (neck <= 1.2 mm). Reuses route_audit."""
-    mixed = g.audit()["details"]["mixed"]
-    offenders = [Offender(m["net"], m["at"][0], m["at"][1],
-                          "widths %s mm over %.2f mm on %s" % (m["widths"], m["length"], m["layer"]))
-                 for m in mixed]
+    """Zero runs whose width changes inside the run: a run is copper between a pad, a junction or a via, so a neck or
+    taper anywhere along it fails (ruling R28: width changes only at a junction or a via)."""
+    offenders = []
+    for ch in g.chains():
+        if _inside_one_pad(ch):
+            continue
+        ws = sorted({round(w, 3) for w in ch.widths()})
+        if len(ws) > 1 and ws[-1] - ws[0] > EPS_MM:
+            mid = ch.pts[len(ch.pts) // 2]
+            offenders.append(Offender(ch.net, round(mid[0], 2), round(mid[1], 2), "widths %s mm in one run over %.2f mm "
+                                      "on %s" % (ws, ch.length(), g.board.GetLayerName(ch.layer))))
     return CheckResult("mixed_width", not offenders, len(offenders), 0, offenders, [])
-

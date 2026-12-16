@@ -1,4 +1,4 @@
-﻿import _paths  # noqa: F401
+import _paths  # noqa: F401
 import contextlib
 import io
 import json
@@ -57,8 +57,12 @@ class CliTests(unittest.TestCase):
 
     def test_cli_no_drc_clean_board_exits_3_not_pass(self):
         constraints.save_constraints(_fx.cons([_fx.net_rule("VOUT", 0.36, 0.3)]), self.cfile)
+        # its own board: the VOUT run at its trunk width (max of the 0.5 mm class and the 0.3 mm rule, ruling R28)
+        board, _ = testing.boost_fixture(self.tmp / "clean")
+        a = _fx.pad_pos(board, "C2", "1")
+        testing.add_track(board, "VOUT", [a, (a[0] + 3, a[1]), (a[0] + 3, a[1] + 3)], 0.5)
         js = self.tmp / "r.json"
-        rc = quiet_main([str(self.board), "--constraints", str(self.cfile), "--no-drc", "--json", str(js),
+        rc = quiet_main([str(board), "--constraints", str(self.cfile), "--no-drc", "--json", str(js),
                          "--md", str(self.md)])
         self.assertEqual(rc, 3)
         data = json.loads(js.read_text())
