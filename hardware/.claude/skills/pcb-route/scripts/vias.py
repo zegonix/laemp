@@ -114,12 +114,13 @@ def _seg_clear(a, b, w, items, layer, clr):
     return True
 
 
-def plane_via_spot(board, pad, rules, net, near, kos_via, kos_trk, area, own_vias, avoid_fill, width=None):
+def plane_via_spot(board, pad, rules, net, near, kos_via, kos_trk, area, own_vias, avoid_fill, width=None, forbid=None):
     """(via centre mm, stub width mm) next to `pad` for a through via on its net, or None. The via keeps the net
     clearance from every other net's pad, track and via (all layers) and from the board edge, touches no pad, stays out
     of keepouts; the straight stub from the pad centre keeps clearance on the pad's layer. avoid_fill: also stay out of
     other nets' zone fills on the outer layers (first choice: a via there would cut that pour). width: the stub's width
-    (the net's trunk or the pad's branch width, ruling R28), else the class width; never wider than the pad."""
+    (the net's trunk or the pad's branch width, ruling R28), else the class width; never wider than the pad. forbid:
+    areas the via centre must stay out of (the way out of the IC's other pins, critical.plane_leg)."""
     dia, drill = rules.via(net)
     r, clr = dia / 2.0, rules.clearance(net)
     layer = pad.GetLayer() if pad.GetLayer() in (pn.F_Cu, pn.B_Cu) else pn.F_Cu
@@ -136,7 +137,7 @@ def plane_via_spot(board, pad, rules, net, near, kos_via, kos_trk, area, own_via
         rad += PLANE_VIA_STEP_MM
     for q in cands:
         v = V(*q)
-        if not area.Contains(v) or any(o.Contains(v) for o in kos_via):
+        if not area.Contains(v) or any(o.Contains(v) for o in kos_via) or any(o.Contains(v) for o in forbid or ()):
             continue
         if any(p.HitTest(v, MM(r + (clr if p.GetNetname() != net else 0.05))) for p in pads_all):
             continue

@@ -55,6 +55,47 @@ def plane_net(c, net):
     return any(p.net == net and set(p.layers) & planes for p in c.pours)
 
 
+ESCAPE_MM = 1.5                   # run kept free outward from an IC's other pins next to a plane via
+
+
+def _pin_ways_out(pad, net, keep):
+    """Areas a plane via next to `pad` must stay out of: the outward way (ESCAPE_MM beyond the pad edge, as wide as
+    the pin) of every other-net pin of the same IC (3+ pads), grown by `keep` (via radius + clearance + half the
+    minimum track). Without it the via next to an LED driver's GND pin 3 sat 0.5 mm in front of COMP pin 2 and
+    walled it in (laemp U2/U3/U6, ruling R28)."""
+    fp = pad.GetParentFootprint()
+    if fp is None or len({p.GetNumber() for p in fp.Pads()}) < 3:
+        return []
+    fc = P(fp.GetPosition())
+    out = []
+    for p in fp.Pads():
+        if p.GetNetname() == net or not p.GetNetname():
+            continue
+        pc = P(p.GetPosition())
+        dx, dy = pc[0] - fc[0], pc[1] - fc[1]
+        if abs(dx) < 0.3 and abs(dy) < 0.3:
+            continue                                     # an exposed pad at the centre leaves through vias
+        bb = p.GetBoundingBox()
+        hx, hy = pn.ToMM(bb.GetWidth()) / 2.0, pn.ToMM(bb.GetHeight()) / 2.0
+        if abs(dx) >= abs(dy):
+            s = 1.0 if dx > 0 else -1.0
+            xs = sorted((pc[0], pc[0] + s * (hx + ESCAPE_MM)))
+            rect = (xs[0], pc[1] - hy, xs[1], pc[1] + hy)
+        else:
+            s = 1.0 if dy > 0 else -1.0
+            ys = sorted((pc[1], pc[1] + s * (hy + ESCAPE_MM)))
+            rect = (pc[0] - hx, ys[0], pc[0] + hx, ys[1])
+        ps = pn.SHAPE_POLY_SET()
+        ch = pn.SHAPE_LINE_CHAIN()
+        for x, y in ((rect[0], rect[1]), (rect[2], rect[1]), (rect[2], rect[3]), (rect[0], rect[3])):
+            ch.Append(V(x, y))
+        ch.SetClosed(True)
+        ps.AddOutline(ch)
+        ps.Inflate(MM(keep), pn.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.02))
+        out.append(ps)
+    return out
+
+
 def plane_leg(ctx, c, net, pa, pb, trunk):
     """Join pa and pb through the plane instead of a surface leg: a locked through via next to each pad with a locked
     stub at the pad's width (the trunk, or the pad's branch width: one run from pad to via). A surface ground return
@@ -71,12 +112,14 @@ def plane_leg(ctx, c, net, pa, pb, trunk):
                 if z.IsOnLayer(l):
                     kos_trk.setdefault(l, []).append(pn.SHAPE_POLY_SET(z.Outline()))
     made, out = [], []
+    r_keep = dia / 2.0 + rules.clearance(net) + rules.min_track_mm / 2.0
     for p in (pa, pb):
         layer = p.GetLayer() if p.GetLayer() in (pn.F_Cu, pn.B_Cu) else pn.F_Cu
         near = list(ctx.pads) + [t for t in ctx.items if ctx.alive(t)]
         own = [t for t in ctx.items if ctx.alive(t) and t.GetClass() == "PCB_VIA" and t.GetNetname() == net]
         w = min(trunk, pad_min_dim(p, layer))
-        spot = vias.plane_via_spot(ctx.b, p, rules, net, near, kos_via, kos_trk, area, own, None, w)
+        spot = vias.plane_via_spot(ctx.b, p, rules, net, near, kos_via, kos_trk, area, own, None, w,
+                                   _pin_ways_out(p, net, r_keep))
         if spot is None:
             for it in made:
                 ctx.items[:] = [x for x in ctx.items if x is not it]

@@ -154,6 +154,50 @@ class CriticalTests(unittest.TestCase):
         self.assertTrue(any("through the plane" in n for n in log.notes), log.notes)
         self.assertTrue(any("loop area with the return through the plane vias" in n for n in log.notes), log.notes)
         self._runs_pass(ctx, c)
+        # the via next to the IC's GND pin keeps the other pins' way out free (laemp: COMP walled in next to GND)
+        import math
+        u1 = next(f for f in ctx.fps if f.GetReference() == "U1")
+        fc = rc_common.P(u1.GetPosition())
+        for p in u1.Pads():
+            if p.GetNetname() in ("GND", "") or rc_common.dist(rc_common.P(p.GetPosition()), fc) < 0.3:
+                continue
+            pc = rc_common.P(p.GetPosition())
+            dx, dy = pc[0] - fc[0], pc[1] - fc[1]
+            d = (math.copysign(1, dx), 0.0) if abs(dx) >= abs(dy) else (0.0, math.copysign(1, dy))
+            for v in vias:
+                vc = rc_common.P(v.GetPosition())
+                gap = min(rc_common.dist((pc[0] + d[0] * s / 10, pc[1] + d[1] * s / 10), vc) for s in range(16))
+                self.assertGreaterEqual(gap, 0.6 - 1e-6, (p.GetNumber(), vc))   # via r 0.3 + clearance 0.2 + 0.1
+
+    def test_plane_via_keeps_the_neighbour_pins_way_out(self):          # ruling R28 (laemp U2/U3/U6 COMP walled in)
+        import math
+        from pcbkit.constraints import Block, LayerRule, Loop, PourRule
+        board = testing.make_board(self.tmp / "drv", (30.0, 20.0), 4, None)
+        son = ("Package_SON", "WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm")        # the laemp LED drivers: 0.65 mm pitch
+        # bottom side like laemp: without the guard the via next to pin 3 lands 0.50 mm from pin 2's way out
+        testing.add_fp(board, "U1", *son, (12, 10), 0, "B", {"1": "LEDN", "2": "COMP", "3": "GND", "4": "SW",
+                                                             "5": "CTRL", "6": "VIN", "7": "GND"})
+        testing.add_fp(board, "D1", "Diode_SMD", "D_SOD-123", (17, 7), 0, "B", {"1": "VOUT", "2": "SW"})
+        testing.add_fp(board, "C1", "Capacitor_SMD", "C_0805_2012Metric", (17, 13), 0, "B", {"1": "VOUT", "2": "GND"})
+        ctx = rc_common.Ctx(str(board))
+        loop = Loop("U1_loop", "U1", [("U1", "4"), ("D1", "2"), ("D1", "1"), ("C1", "1"), ("C1", "2"), ("U1", "3")],
+                    30, "SW", 5, _fx.SRC)
+        c = _fx.cons(blocks=[Block("U1", "drv", "U1", ["U1", "D1", "C1"], None, _fx.SRC)], loops=[loop],
+                     layers=[LayerRule("In1.Cu", True, [], _fx.SRC)],
+                     pours=[PourRule("GND", ["In1.Cu"], 0.3, [], True, 0, _fx.SRC)])
+        log = critical.route_loops(ctx, c)
+        vias = [t for t in ctx.items if ctx.alive(t) and t.GetClass() == "PCB_VIA" and t.GetNetname() == "GND"]
+        self.assertEqual(len(vias), 2, (log.notes, log.failed))
+        u1 = next(f for f in ctx.fps if f.GetReference() == "U1")
+        fc = rc_common.P(u1.GetPosition())
+        for num in ("1", "2", "5", "6"):
+            pc = rc_common.P(u1.FindPadByNumber(num).GetPosition())
+            dx, dy = pc[0] - fc[0], pc[1] - fc[1]
+            d = (math.copysign(1, dx), 0.0) if abs(dx) >= abs(dy) else (0.0, math.copysign(1, dy))
+            for v in vias:
+                vc = rc_common.P(v.GetPosition())
+                gap = min(rc_common.dist((pc[0] + d[0] * s / 10, pc[1] + d[1] * s / 10), vc) for s in range(16))
+                self.assertGreaterEqual(gap, 0.6 - 1e-6, ("U1." + num, vc))     # via r 0.3 + clearance 0.2 + 0.1
 
     def test_ground_legs_come_after_the_switching_node(self):          # ruling R24 (laemp: GND walled off L2)
         ctx = rc_common.Ctx(str(self.board))
