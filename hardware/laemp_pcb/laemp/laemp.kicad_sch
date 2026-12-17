@@ -2687,7 +2687,7 @@
 					(justify left)
 				)
 			)
-			(property "Footprint" "Module:RaspberryPi_Pico_W_SMD_HandSolder"
+			(property "Footprint" "laemp:RaspberryPi_Pico_W_Socket_SMD"
 				(at 0 -46.99 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -7189,7 +7189,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Module:RaspberryPi_Pico_W_SMD_HandSolder"
+		(property "Footprint" "laemp:RaspberryPi_Pico_W_Socket_SMD"
 			(at 64.77 215.9 0)
 			(hide yes)
 			(show_name no)

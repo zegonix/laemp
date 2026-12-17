@@ -27,7 +27,8 @@ D7 LED nets (`Net-(D7-Green-)`, `Net-(D7-Blue-)`), so they keep their 2-layer ro
 ## Fixed parts (pass with `--pass-args "--keep D5,D6,D7,D8,D10,D11,D12,D14"`)
 
 - The 8 XPLDCL LEDs on the 60 mm ring (D5, D6, D7, D8, D10, D11, D12, D14), on top.
-- A1 (Pico W): castellated module with antenna keepout. It is excluded anyway (more than 8 pads).
+- A1 (Pico W): plugs into two 1x20 SMD socket strips on the bottom (removable), with an antenna keepout. It is
+  excluded anyway (more than 8 pads).
 - J1, J2, J3 (connectors), H1–H4 (mounting holes), FID1–6 (fiducials), TP1–6 (test points). These are in
   the default keep list.
 - U1–U6 and the boost cells' parts may be nudged, but the boost ICs carry vias in their exposed pads, so the
@@ -47,8 +48,8 @@ The +24V trunk along the top edge is deliberately 0.7 mm (space-limited); it's f
 
 ## Known DRC state to treat as baseline (waived)
 
-- 2 × `items_not_allowed` on A1 B.Paste pads: part of the Pico footprint's own keepout. Inherent.
-- 1 × `lib_footprint_mismatch`: a pad zone-connection override on A1/J3 GND pads.
+- Since 2026-12-17 the Pico sits on SMD socket strips (footprint `laemp:RaspberryPi_Pico_W_Socket_SMD`), and the
+  two A1 `items_not_allowed` items and the `lib_footprint_mismatch` of the castellated footprint are gone.
 - Silkscreen warnings (42 silk-over-copper, 41 silk-overlap on the 4-layer board): not in this skill's scope.
 - Any track on In1.Cu is a defect even though DRC doesn't flag it: check with
   `route_audit.py` / a layer count before accepting a candidate.

@@ -1,5 +1,3 @@
 ﻿# Accepted DRC items for laemp (layout-gate, DRC check only). Unconnected and parity can never be waived.
-- {type: items_not_allowed, count: 2, ref: A1, note: "A1 B.Paste pads inside the Pico footprint's own RF keepout; inherent to the footprint"}
-- {type: lib_footprint_mismatch, count: 1, ref: A1, note: "pad zone-connection override on A1 GND pads"}
 - {type: silk_over_copper, count: 42, note: "silkscreen out of scope; count from the 2026-12-15 baseline, updated from the final DRC"}
 - {type: silk_overlap, count: 41, note: "silkscreen out of scope; count from the 2026-12-15 baseline, updated from the final DRC"}
